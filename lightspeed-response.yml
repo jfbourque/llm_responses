@@ -1,23 +1,49 @@
-- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
+- name: Remediate httpd service configuration on the affected host
   hosts: all
   become: true
   vars:
-    httpd_conf_path: /etc/httpd/conf/httpd.conf
-    invalid_directive: InvalidDirectiveHere
+    httpd_service_name: httpd
+    options_conf_dir: /etc/systemd/system/httpd.service.d
+    options_conf_path: '{{ options_conf_dir }}/options.conf'
+    options_conf_content: '[Service]
+
+      # Example: ensure proper Restart policy
+
+      Restart=on-failure
+
+      # Add additional directives as needed
+
+      '
   tasks:
-  - name: Ensure the invalid directive is absent from the Apache configuration
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^[\s#]*{{ invalid_directive }}\b
-      state: absent
-    notify: Restart httpd
+  - name: Ensure the systemd drop‑in directory exists
+    ansible.builtin.file:
+      path: '{{ options_conf_dir }}'
+      state: directory
+      mode: '0755'
+    tags: config
+  - name: Deploy the corrected httpd drop‑in configuration
+    ansible.builtin.copy:
+      dest: '{{ options_conf_path }}'
+      content: '{{ options_conf_content }}'
+      owner: root
+      group: root
+      mode: '0644'
+      backup: true
+    notify:
+    - Reload systemd daemon
+    - Restart httpd service
+    tags: config
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: httpd
+      name: '{{ httpd_service_name }}'
       state: started
       enabled: true
+    tags: service
   handlers:
-  - name: Restart httpd
+  - name: Reload systemd daemon
+    ansible.builtin.systemd:
+      daemon_reload: true
+  - name: Restart httpd service
     ansible.builtin.service:
-      name: httpd
+      name: '{{ httpd_service_name }}'
       state: restarted
