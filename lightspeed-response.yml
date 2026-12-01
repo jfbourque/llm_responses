@@ -1,52 +1,37 @@
-- name: Remediate Apache MPM configuration on web.sandbox5146.opentlc.com
+- name: Remediate Apache MPM configuration and ensure httpd service is running
   hosts: all
   become: true
   vars:
-    httpd_conf_dir: /etc/httpd/conf.modules.d
-    mpm_conf_file: 00-mpm.conf
+    mpm_conf_path: /etc/httpd/conf.modules.d/00-mpm.conf
     desired_mpm: event
     mpm_modules:
-    - name: event
-      module: mod_event.so
-    - name: prefork
-      module: mod_prefork.so
-    - name: worker
-      module: mod_worker.so
-    - name: itk
-      module: mod_itk.so
+    - prefork
+    - worker
+    - event
+    desired_load_line: LoadModule mpm_{{ desired_mpm }}_module modules/mod_mpm_{{
+      desired_mpm }}.so
   tasks:
-  - name: Ensure the MPM configuration file exists
-    ansible.builtin.file:
-      path: '{{ httpd_conf_dir }}/{{ mpm_conf_file }}'
-      state: touch
-      mode: '0644'
-  - name: Configure desired MPM (uncomment and ensure correct line)
+  - name: Ensure the desired MPM module is enabled (uncommented)
     ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_dir }}/{{ mpm_conf_file }}'
-      regexp: ^#?LoadModule {{ desired_mpm }}_module
-      line: LoadModule {{ desired_mpm }}_module modules/{{ (mpm_modules | selectattr('name','equalto',desired_mpm)
-        | list).0.module }}
+      path: '{{ mpm_conf_path }}'
+      regexp: ^#?LoadModule mpm_{{ desired_mpm }}_module
+      line: '{{ desired_load_line }}'
       state: present
-      insertafter: EOF
-      backup: true
     notify: Restart httpd
-  - name: Comment out all other MPM LoadModule directives
+  - name: Disable all non‑desired MPM modules
     ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_dir }}/{{ mpm_conf_file }}'
-      regexp: ^#?LoadModule {{ item.name }}_module
-      line: '#LoadModule {{ item.name }}_module modules/{{ item.module }}'
+      path: '{{ mpm_conf_path }}'
+      regexp: ^#?LoadModule mpm_{{ item }}_module
+      line: '#LoadModule mpm_{{ item }}_module modules/mod_mpm_{{ item }}.so'
       state: present
-      backup: true
+    when: item != desired_mpm
     loop: '{{ mpm_modules }}'
-    loop_control:
-      label: '{{ item.name }}'
-    when: item.name != desired_mpm
     notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
-      enabled: true
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
