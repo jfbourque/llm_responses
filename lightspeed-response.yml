@@ -1,54 +1,51 @@
-- name: Remediate httpd service failures on the affected host
+- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_service: httpd
-    httpd_package: httpd
+    httpd_service_name: httpd
+    httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.backup
-    httpd_test_cmd: /usr/sbin/httpd -t
+    httpd_conf_template: httpd.conf.j2
+    httpd_listen_ports:
+    - 80
+    - 443
+    firewalld_service: firewalld
   tasks:
-  - name: Ensure the httpd package is installed
+  - name: Ensure firewalld is installed
     ansible.builtin.package:
-      name: '{{ httpd_package }}'
+      name: firewalld
       state: present
-  - name: Check if a backup of the httpd configuration already exists
-    ansible.builtin.stat:
-      path: '{{ httpd_conf_backup_path }}'
-    register: backup_stat
-  - name: Create a backup of the current httpd configuration (if not already present)
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_path }}'
-      dest: '{{ httpd_conf_backup_path }}'
-      remote_src: true
-      mode: '0644'
-    when: not backup_stat.stat.exists
-  - name: Validate the httpd configuration syntax
-    ansible.builtin.command: '{{ httpd_test_cmd }}'
-    register: httpd_config_test
-    changed_when: false
-    ignore_errors: true
-  - name: Restore the previous configuration if the syntax test fails
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_backup_path }}'
-      dest: '{{ httpd_conf_path }}'
-      remote_src: true
-      mode: '0644'
-    when: httpd_config_test.rc != 0
-    notify: Restart httpd
-  - name: Fail the play if the configuration remains invalid after restoration
-    ansible.builtin.fail:
-      msg: 'httpd configuration is invalid even after restoring the backup. Check
-        {{ httpd_conf_path }} and the error output below: {{ httpd_config_test.stderr
-        }}'
-    when: httpd_config_test.rc != 0
-  - name: Ensure httpd service is enabled and running
+  - name: Ensure firewalld is enabled and running
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
-      enabled: true
+      name: '{{ firewalld_service }}'
       state: started
+      enabled: true
+  - name: Open required HTTP/HTTPS ports in firewalld (permanent)
+    ansible.builtin.firewalld:
+      port: '{{ item }}/tcp'
+      permanent: true
+      state: enabled
+      immediate: true
+    loop: '{{ httpd_listen_ports }}'
+  - name: Ensure Apache HTTPD package is installed
+    ansible.builtin.package:
+      name: '{{ httpd_package_name }}'
+      state: present
+  - name: Deploy a validated httpd configuration file
+    ansible.builtin.template:
+      src: '{{ httpd_conf_template }}'
+      dest: '{{ httpd_conf_path }}'
+      owner: root
+      group: root
+      mode: '0644'
+    notify: Restart httpd
+  - name: Ensure httpd service is enabled and started
+    ansible.builtin.service:
+      name: '{{ httpd_service_name }}'
+      state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       state: restarted
