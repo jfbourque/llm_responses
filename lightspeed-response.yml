@@ -1,45 +1,39 @@
-- name: Remediate Apache MPM configuration issue
+- name: Remediate Apache MPM configuration on the affected host
   hosts: all
   become: true
   vars:
-    httpd_conf_dir: /etc/httpd/conf.modules.d
-    mpm_conf_file: '{{ httpd_conf_dir }}/00-mpm.conf'
-    preferred_mpm: mpm_prefork_module
+    apache_conf_path: /etc/httpd/conf/httpd.conf
+    desired_mpm: prefork
+    mpm_load_modules:
+      prefork: LoadModule mpm_prefork_module modules/mod_mpm_prefork.so
+      worker: LoadModule mpm_worker_module modules/mod_mpm_worker.so
+      event: LoadModule mpm_event_module modules/mod_mpm_event.so
   tasks:
-  - name: Ensure Apache MPM configuration directory exists
-    ansible.builtin.file:
-      path: '{{ httpd_conf_dir }}'
-      state: directory
-      owner: root
-      group: root
-      mode: '0755'
-  - name: Ensure the MPM configuration file exists
-    ansible.builtin.file:
-      path: '{{ mpm_conf_file }}'
-      state: touch
-      owner: root
-      group: root
-      mode: '0644'
-  - name: Ensure the preferred MPM is loaded
+  - name: Ensure only the desired MPM is loaded and others are disabled
     ansible.builtin.lineinfile:
-      path: '{{ mpm_conf_file }}'
-      regexp: ^\s*LoadModule\s+{{ preferred_mpm }}\s+
-      line: LoadModule {{ preferred_mpm }} modules/mod_{{ preferred_mpm }}.so
+      path: '{{ apache_conf_path }}'
+      regexp: ^\s*LoadModule\s+mpm_.*_module\s+modules/mod_mpm_.*\.so
+      line: '{% if item.key == desired_mpm %}
+
+        {{ mpm_load_modules[item.key] }}
+
+        {% else %}
+
+        # {{ mpm_load_modules[item.key] }}
+
+        {% endif %}
+
+        '
+      backrefs: false
       state: present
       insertafter: EOF
-      create: true
+    loop: '{{ mpm_load_modules|dict2items }}'
     notify: Restart httpd
-  - name: Comment out any non‑preferred MPM LoadModule directives
-    ansible.builtin.replace:
-      path: '{{ mpm_conf_file }}'
-      regexp: ^(\\s*LoadModule\\s+(?!{{ preferred_mpm }})(mpm_[a-z]+_module)\\s+.*)$
-      replace: '# \\1'
-    notify: Restart httpd
-  - name: Ensure httpd service is enabled and started
+  - name: Ensure the httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
-      enabled: true
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
