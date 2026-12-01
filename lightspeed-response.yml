@@ -1,58 +1,77 @@
-- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
+- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_package_name: httpd
+    httpd_package: httpd
     httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_error_log_path: /var/log/httpd/error_log
-    httpd_listen_port: 80
-    httpd_user: apache
-    httpd_group: apache
+    httpd_conf_backup: /etc/httpd/conf/httpd.conf.bak
+    httpd_conf_owner: root
+    httpd_conf_group: root
+    httpd_conf_mode: '0644'
+    httpd_ports:
+    - 80
+    - 443
+    httpd_conf_content: "ServerRoot \"/etc/httpd\"\nListen 80\nLoadModule mpm_event_module
+      modules/mod_mpm_event.so\nUser apache\nGroup apache\nServerAdmin root@localhost\nServerName
+      localhost\nDocumentRoot \"/var/www/html\"\n<Directory \"/var/www/html\">\n    AllowOverride
+      None\n    Require all granted\n</Directory>\nErrorLog \"logs/error_log\"\nCustomLog
+      \"logs/access_log\" combined\n"
   tasks:
-  - name: Ensure the Apache HTTP Server package is installed
+  - name: Ensure {{ httpd_package }} package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
+      name: '{{ httpd_package }}'
       state: present
-  - name: Ensure the Listen directive is present and correct
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^Listen\s+
-      line: Listen {{ httpd_listen_port }}
-      state: present
-      insertafter: ^#Listen
+  - name: Backup existing httpd configuration if it exists
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_path }}'
+      dest: '{{ httpd_conf_backup }}'
+      remote_src: true
+      owner: '{{ httpd_conf_owner }}'
+      group: '{{ httpd_conf_group }}'
+      mode: '{{ httpd_conf_mode }}'
+      backup: false
+    when: ansible.builtin.stat.path is defined and ansible.builtin.stat.path.stat.exists
+    vars:
+      ansible.builtin.stat:
+        path: '{{ httpd_conf_path }}'
+  - name: Deploy a clean httpd configuration
+    ansible.builtin.copy:
+      dest: '{{ httpd_conf_path }}'
+      content: '{{ httpd_conf_content }}'
+      owner: '{{ httpd_conf_owner }}'
+      group: '{{ httpd_conf_group }}'
+      mode: '{{ httpd_conf_mode }}'
     notify: Restart httpd
-  - name: Ensure the ServerName directive is present (prevent name lookup errors)
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^ServerName\s+
-      line: ServerName {{ inventory_hostname }}
-      state: present
-    notify: Restart httpd
-  - name: Ensure the correct User directive is set
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^User\s+
-      line: User {{ httpd_user }}
-      state: present
-    notify: Restart httpd
-  - name: Ensure the correct Group directive is set
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^Group\s+
-      line: Group {{ httpd_group }}
-      state: present
-    notify: Restart httpd
-  - name: Validate Apache configuration syntax
+  - name: Verify Apache configuration syntax
     ansible.builtin.command: /usr/sbin/httpd -t
-    register: httpd_config_test
+    register: httpd_configtest
     changed_when: false
-    failed_when: httpd_config_test.rc != 0
-  - name: Ensure httpd service is enabled and started
+    failed_when: httpd_configtest.rc != 0
+  - name: Ensure required ports are free (except for httpd itself)
+    ansible.builtin.shell: 'ss -tlnp | awk ''/:{{ item }} / {print $NF}'' | grep -v
+      httpd || true
+
+      '
+    register: port_check
+    changed_when: false
+    loop: '{{ httpd_ports }}'
+    failed_when: port_check.stdout != ""
+    vars:
+      ansible_shell_type: bash
+  - name: Ensure {{ httpd_service_name }} service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      enabled: true
       state: started
+      enabled: true
+  - name: Verify {{ httpd_service_name }} service is active
+    ansible.builtin.service_facts: null
+  - name: Assert {{ httpd_service_name }} is running
+    ansible.builtin.assert:
+      that:
+      - '''{{ httpd_service_name }}'' in services'
+      - services['{{ httpd_service_name }}'].state == 'running'
+      fail_msg: '{{ httpd_service_name }} is not running as expected.'
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
