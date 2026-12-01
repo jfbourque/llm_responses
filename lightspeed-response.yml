@@ -1,31 +1,33 @@
-- name: Remediate httpd.service configuration issue
+- name: Remediate httpd service configuration and ensure service is running
   hosts: all
   become: true
+  gather_facts: false
   vars:
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_service_name: httpd
     httpd_user: apache
-    httpd_group: apache
+    httpd_service_name: httpd
   tasks:
-  - name: Ensure correct User directive in httpd configuration
+  - name: Ensure the User directive is correctly defined in httpd.conf
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
       regexp: ^\s*User\s+.*
       line: User {{ httpd_user }}
       state: present
+      backup: true
     notify: Restart httpd
-  - name: Ensure correct Group directive in httpd configuration
+  - name: Ensure the Group directive is correctly defined in httpd.conf
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
       regexp: ^\s*Group\s+.*
-      line: Group {{ httpd_group }}
+      line: Group {{ httpd_user }}
       state: present
+      backup: true
     notify: Restart httpd
-  - name: Ensure httpd service is enabled and started
+  - name: Enable and start the httpd service
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      enabled: true
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
