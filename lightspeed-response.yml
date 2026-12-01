@@ -1,35 +1,45 @@
-- name: Remediate httpd.service MPM configuration issue
+- name: Remediate Apache MPM configuration on the affected host
   hosts: all
   become: true
   vars:
-    httpd_service_name: httpd
-    httpd_package: httpd
-    mpm_module_name: mpm_event_module
-    mpm_module_path: modules/mod_mpm_event.so
-    mpm_conf_file: /etc/httpd/conf.modules.d/00-mpm.conf
+    httpd_conf_dir: /etc/httpd
+    httpd_conf_file: '{{ httpd_conf_dir }}/conf/httpd.conf'
+    desired_mpm: mpm_prefork_module
+    mpm_modules:
+    - mpm_prefork_module
+    - mpm_worker_module
+    - mpm_event_module
+    undesired_mpms: '{{ mpm_modules | difference([desired_mpm]) }}'
   tasks:
-  - name: Ensure the httpd package is installed
-    ansible.builtin.yum:
-      name: '{{ httpd_package }}'
+  - name: Find all Apache configuration files
+    ansible.builtin.find:
+      paths: '{{ httpd_conf_dir }}'
+      patterns: '*.conf'
+      recurse: true
+    register: httpd_conf_files
+  - name: Comment out LoadModule lines for undesired MPMs
+    ansible.builtin.replace:
+      path: '{{ item.path }}'
+      regexp: ^(\s*LoadModule\s+({{ undesired_mpms | join("|") }})\s+.*)$
+      replace: '# \1'
+    loop: '{{ httpd_conf_files.files }}'
+    when: undesired_mpms | length > 0
+  - name: Ensure the desired MPM LoadModule line is present and uncommented
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_file }}'
+      regexp: ^#?\s*LoadModule\s+{{ desired_mpm }}\s+.*$
+      line: LoadModule {{ desired_mpm }} modules/mod_{{ desired_mpm }}.so
       state: present
-  - name: Ensure MPM configuration file contains the required LoadModule directive
-    ansible.builtin.blockinfile:
-      path: '{{ mpm_conf_file }}'
-      create: true
-      block: '# Managed by Ansible – Load the selected MPM module
-
-        LoadModule {{ mpm_module_name }} {{ mpm_module_path }}
-
-        '
-      marker: '# {mark} ANSIBLE MANAGED BLOCK MPM'
-    notify: Restart httpd
+      insertafter: EOF
+      notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      enabled: true
+      name: httpd
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: httpd
       state: restarted
+      enabled: true
