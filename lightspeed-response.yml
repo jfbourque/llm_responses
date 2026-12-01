@@ -1,38 +1,48 @@
-- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
+- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
+    httpd_service: httpd
     httpd_package: httpd
-    httpd_service_name: httpd
-    httpd_config_path: /etc/httpd/conf/httpd.conf
+    httpd_conf_path: /etc/httpd/conf/httpd.conf
     httpd_configtest_cmd: /usr/sbin/httpd -t
+    httpd_listen_port: 80
+    httpd_listen_directive: Listen {{ httpd_listen_port }}
+  handlers:
+  - name: restart httpd
+    ansible.builtin.service:
+      name: '{{ httpd_service }}'
+      state: restarted
+    listen: restart httpd
   tasks:
   - name: Ensure the httpd package is installed
     ansible.builtin.yum:
       name: '{{ httpd_package }}'
       state: present
-  - name: Verify Apache configuration syntax
+  - name: Ensure the main httpd configuration file exists
+    ansible.builtin.file:
+      path: '{{ httpd_conf_path }}'
+      state: file
+      owner: root
+      group: root
+      mode: '0644'
+  - name: Ensure the Listen directive for the HTTP port is present
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^Listen\s+
+      line: '{{ httpd_listen_directive }}'
+      insertafter: ^#?Listen
+      state: present
+    notify: restart httpd
+  - name: Validate httpd configuration syntax
     ansible.builtin.command: '{{ httpd_configtest_cmd }}'
-    register: configtest_result
+    register: configtest
     changed_when: false
-    failed_when: configtest_result.rc != 0
-    tags: verify_config
-  - name: Ensure the httpd service is enabled and started
+    failed_when: configtest.rc != 0
+    args:
+      warn: false
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      state: started
+      name: '{{ httpd_service }}'
       enabled: true
-    notify: Restart httpd
-  - name: Ensure SELinux boolean for httpd can network connect (example of a common
-      config fix)
-    ansible.builtin.seboolean:
-      name: httpd_can_network_connect
-      state: true
-      persistent: true
-    notify: Restart httpd
-    when: ansible_facts.selinux.status == "enabled"
-  handlers:
-  - name: Restart httpd
-    ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      state: restarted
+      state: started
