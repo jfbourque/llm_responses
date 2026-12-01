@@ -1,37 +1,35 @@
-- name: Fix Apache MPM configuration and ensure httpd service is running
+- name: Remediate httpd.service MPM configuration issue
   hosts: all
   become: true
   vars:
-    httpd_modules_conf_dir: /etc/httpd/conf.modules.d
-    mpm_conf_file: '{{ httpd_modules_conf_dir }}/00-mpm.conf'
-    desired_mpm: prefork
-    mpm_modules:
-      prefork: mod_mpm_prefork.so
-      worker: mod_mpm_worker.so
-      event: mod_mpm_event.so
+    httpd_service_name: httpd
+    httpd_package: httpd
+    mpm_module_name: mpm_event_module
+    mpm_module_path: modules/mod_mpm_event.so
+    mpm_conf_file: /etc/httpd/conf.modules.d/00-mpm.conf
   tasks:
-  - name: Ensure desired MPM load line is present
-    ansible.builtin.lineinfile:
-      path: '{{ mpm_conf_file }}'
-      regexp: ^\s*#?\s*LoadModule\s+mpm_{{ desired_mpm }}\s+
-      line: LoadModule mpm_{{ desired_mpm }} modules/{{ mpm_modules[desired_mpm] }}
+  - name: Ensure the httpd package is installed
+    ansible.builtin.yum:
+      name: '{{ httpd_package }}'
       state: present
-      insertafter: EOF
-    notify: Restart httpd
-  - name: Comment out other MPM load lines
-    ansible.builtin.replace:
+  - name: Ensure MPM configuration file contains the required LoadModule directive
+    ansible.builtin.blockinfile:
       path: '{{ mpm_conf_file }}'
-      regexp: ^\s*LoadModule\s+mpm_(?!{{ desired_mpm }})(\w+)\s+.*$
-      replace: '# \0'
-    when: desired_mpm is defined
+      create: true
+      block: '# Managed by Ansible – Load the selected MPM module
+
+        LoadModule {{ mpm_module_name }} {{ mpm_module_path }}
+
+        '
+      marker: '# {mark} ANSIBLE MANAGED BLOCK MPM'
     notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: httpd
-      state: started
+      name: '{{ httpd_service_name }}'
       enabled: true
+      state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: httpd
+      name: '{{ httpd_service_name }}'
       state: restarted
