@@ -2,34 +2,31 @@
   hosts: all
   become: true
   vars:
-    apache_conf_path: /etc/httpd/conf/httpd.conf
+    apache_conf_dir: /etc/httpd
+    mpm_conf_file: '{{ apache_conf_dir }}/conf.modules.d/00-mpm.conf'
     desired_mpm: prefork
-    mpm_load_modules:
-      prefork: LoadModule mpm_prefork_module modules/mod_mpm_prefork.so
-      worker: LoadModule mpm_worker_module modules/mod_mpm_worker.so
-      event: LoadModule mpm_event_module modules/mod_mpm_event.so
+    mpm_modules:
+      prefork: prefork_module
+      worker: worker_module
+      event: event_module
   tasks:
-  - name: Ensure only the desired MPM is loaded and others are disabled
+  - name: Ensure only the desired MPM is loaded
     ansible.builtin.lineinfile:
-      path: '{{ apache_conf_path }}'
-      regexp: ^\s*LoadModule\s+mpm_.*_module\s+modules/mod_mpm_.*\.so
-      line: '{% if item.key == desired_mpm %}
-
-        {{ mpm_load_modules[item.key] }}
-
-        {% else %}
-
-        # {{ mpm_load_modules[item.key] }}
-
-        {% endif %}
-
-        '
-      backrefs: false
+      path: '{{ mpm_conf_file }}'
+      regexp: ^(\\s*LoadModule\\s+{{ item.value }}\\s+.*)
+      line: '# {{ item.value }} module disabled by Ansible'
       state: present
-      insertafter: EOF
-    loop: '{{ mpm_load_modules|dict2items }}'
+      backrefs: true
+    loop: '{{ mpm_modules | dict2items }}'
+    when: item.key != desired_mpm
     notify: Restart httpd
-  - name: Ensure the httpd service is enabled and started
+  - name: Ensure the desired MPM LoadModule line is present and uncommented
+    ansible.builtin.replace:
+      path: '{{ mpm_conf_file }}'
+      regexp: ^#\\s*(LoadModule\\s+{{ mpm_modules[desired_mpm] }}\\s+.*)
+      replace: \\1
+    notify: Restart httpd
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
       state: started
