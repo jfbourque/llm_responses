@@ -1,30 +1,31 @@
-- name: Remediate Apache MPM configuration on the affected host
+- name: Fix Apache MPM configuration and ensure httpd service is running
   hosts: all
   become: true
   vars:
-    httpd_conf_dir: /etc/httpd/conf.modules.d
-    mpm_conf_file: 00-mpm.conf
-    desired_mpm: mpm_prefork
+    httpd_modules_conf_dir: /etc/httpd/conf.modules.d
+    mpm_conf_file: '{{ httpd_modules_conf_dir }}/00-mpm.conf'
+    desired_mpm: prefork
     mpm_modules:
-    - mpm_prefork
-    - mpm_worker
-    - mpm_event
+      prefork: mod_mpm_prefork.so
+      worker: mod_mpm_worker.so
+      event: mod_mpm_event.so
   tasks:
-  - name: Ensure the desired MPM LoadModule line is present and uncommented
+  - name: Ensure desired MPM load line is present
     ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_dir }}/{{ mpm_conf_file }}'
-      regexp: ^#?\s*LoadModule\s+{{ desired_mpm }}_module\s+.*$
-      line: LoadModule {{ desired_mpm }}_module modules/mod_{{ desired_mpm }}.so
+      path: '{{ mpm_conf_file }}'
+      regexp: ^\s*#?\s*LoadModule\s+mpm_{{ desired_mpm }}\s+
+      line: LoadModule mpm_{{ desired_mpm }} modules/{{ mpm_modules[desired_mpm] }}
       state: present
+      insertafter: EOF
     notify: Restart httpd
-  - name: Comment out any other MPM LoadModule lines
+  - name: Comment out other MPM load lines
     ansible.builtin.replace:
-      path: '{{ httpd_conf_dir }}/{{ mpm_conf_file }}'
-      regexp: ^\\s*LoadModule\\s+{{ item }}_module\\s+.*$
-      replace: '#\\0'
-    loop: '{{ mpm_modules | reject(''equalto'', desired_mpm) | list }}'
+      path: '{{ mpm_conf_file }}'
+      regexp: ^\s*LoadModule\s+mpm_(?!{{ desired_mpm }})(\w+)\s+.*$
+      replace: '# \0'
+    when: desired_mpm is defined
     notify: Restart httpd
-  - name: Ensure httpd service is enabled and running
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
       state: started
