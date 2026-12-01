@@ -2,47 +2,42 @@
   hosts: all
   become: true
   vars:
-    httpd_service_name: httpd
+    httpd_service: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_test_cmd: /usr/sbin/httpd -t
-    httpd_conf_content: "ServerRoot \"/etc/httpd\"\nListen 80\nLoadModule mpm_event_module
-      modules/mod_mpm_event.so\nLoadModule authz_core_module modules/mod_authz_core.so\nLoadModule
-      dir_module modules/mod_dir.so\nLoadModule mime_module modules/mod_mime.so\nLoadModule
-      log_config_module modules/mod_log_config.so\nLoadModule alias_module modules/mod_alias.so\n<IfModule
-      dir_module>\n    DirectoryIndex index.html\n</IfModule>\nDocumentRoot \"/var/www/html\"\n<Directory
-      \"/var/www\">\n    AllowOverride None\n    Require all granted\n</Directory>\nErrorLog
-      \"logs/error_log\"\nCustomLog \"logs/access_log\" combined\n"
+    httpd_port: 80
   tasks:
-  - name: Ensure Apache HTTP server package is installed
-    ansible.builtin.yum:
-      name: httpd
-      state: present
-  - name: Validate Apache configuration syntax
-    ansible.builtin.command: '{{ httpd_test_cmd }}'
-    register: httpd_config_test
-    changed_when: false
-    ignore_errors: true
-  - name: Deploy a known‑good httpd configuration when syntax check fails
-    ansible.builtin.copy:
-      dest: '{{ httpd_conf_path }}'
-      content: '{{ httpd_conf_content }}'
+  - name: Ensure Apache configuration file has correct permissions
+    ansible.builtin.file:
+      path: '{{ httpd_conf_path }}'
       owner: root
       group: root
       mode: '0644'
-    when: httpd_config_test.rc != 0
+  - name: Validate Apache configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t
+    register: httpd_config_test
+    changed_when: false
+    failed_when: httpd_config_test.rc != 0
     notify: Restart httpd
+  - name: Gather listening ports
+    ansible.builtin.command: ss -tlnp
+    register: ss_output
+    changed_when: false
+  - name: Determine if required port {{ httpd_port }} is already in use
+    ansible.builtin.set_fact:
+      port_in_use: '{{ ss_output.stdout_lines | select(''search'', '':'' + httpd_port|string)
+        | list | length > 0 }}'
+  - name: Fail when required port {{ httpd_port }} is occupied
+    ansible.builtin.fail:
+      msg: Port {{ httpd_port }} is already in use by another process. Resolve the
+        conflict before proceeding.
+    when: port_in_use
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      enabled: true
+      name: '{{ httpd_service }}'
       state: started
-  - name: Verify httpd service is active
-    ansible.builtin.command: systemctl is-active {{ httpd_service_name }}
-    register: httpd_status
-    changed_when: false
-    failed_when: httpd_status.stdout != "active"
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ httpd_service }}'
       state: restarted
