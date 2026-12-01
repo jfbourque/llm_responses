@@ -1,4 +1,4 @@
-- name: Remediate Apache httpd service on the affected host
+- name: Remediate Apache httpd service failure
   hosts: all
   become: true
   vars:
@@ -6,23 +6,19 @@
     httpd_user: apache
     httpd_service_name: httpd
   tasks:
-  - name: Ensure the Apache HTTP Server package is installed
-    ansible.builtin.yum:
-      name: httpd
-      state: present
-  - name: Correct the 'User' directive in httpd.conf
+  - name: Ensure correct User directive in httpd configuration
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^\\s*User\\b
+      regexp: ^\s*User\s+
       line: User {{ httpd_user }}
       state: present
       backup: true
     notify: Restart httpd
-  - name: Ensure the httpd service is enabled and started
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      state: started
       enabled: true
+      state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
