@@ -1,25 +1,24 @@
-- name: Remediate Apache HTTPD service on problematic host
+- name: Remediate httpd service configuration
   hosts: all
   become: true
   vars:
-    httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
     invalid_directive: InvalidDirectiveHere
   tasks:
-  - name: Remove invalid directive from httpd configuration
+  - name: Remove the invalid directive from httpd configuration
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^\s*{{ invalid_directive }}\b.*$
+      regexp: ^\s*{{ invalid_directive }}\b
       state: absent
       backup: true
     notify: Restart httpd
-  - name: Ensure httpd service is enabled and started
+  - name: Ensure httpd service is enabled and running
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      enabled: true
+      name: httpd
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: httpd
       state: restarted
