@@ -1,23 +1,48 @@
-- name: Remediate httpd.service failure on RHEL server
+- name: Remediate httpd.service failure on the affected RHEL host
   hosts: all
   become: true
   vars:
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    invalid_directive: InvalidDirectiveHere
+    invalid_directive_regex: ^\\s*InvalidDirectiveHere\\b.*$
+    replacement_directive: '# InvalidDirectiveHere removed – add valid directive here
+      if needed'
+    httpd_env_file: /etc/sysconfig/httpd
+    options_env_var: OPTIONS
+    options_value: ''
+    httpd_service_name: httpd
   tasks:
-  - name: Remove the invalid directive from httpd configuration
+  - name: Ensure the invalid directive is absent from httpd.conf
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^{{ invalid_directive }}\b
+      regexp: '{{ invalid_directive_regex }}'
       state: absent
+      backup: true
+    notify: Restart httpd
+  - name: (Optional) Add a comment noting removal of invalid directive
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      line: '{{ replacement_directive }}'
+      insertafter: EOF
+      state: present
+      create: false
+    when: replacement_directive != ""
+    notify: Restart httpd
+  - name: Ensure OPTIONS environment variable is defined (or cleared) for httpd
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_env_file }}'
+      regexp: ^{{ options_env_var }}=
+      line: '{{ options_env_var }}={{ options_value | quote }}'
+      create: true
+      state: present
+      backup: true
     notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: httpd
-      enabled: true
+      name: '{{ httpd_service_name }}'
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: httpd
+      name: '{{ httpd_service_name }}'
       state: restarted
