@@ -1,41 +1,38 @@
-- name: Remediate httpd.service failure
+- name: Remediate httpd.service failure on the affected host
   hosts: all
   become: true
   vars:
+    httpd_package: httpd
     httpd_service_name: httpd
-    httpd_package_name: httpd
-    httpd_config_path: /etc/httpd/conf/httpd.conf
-    httpd_config_backup_path: /etc/httpd/conf/httpd.conf.bak
-    httpd_config_src: files/httpd.conf
+    httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_user: apache
+    httpd_group: apache
+    httpd_conf_mode: '0644'
   tasks:
   - name: Ensure the httpd package is installed
-    ansible.builtin.package:
-      name: '{{ httpd_package_name }}'
+    ansible.builtin.yum:
+      name: '{{ httpd_package }}'
       state: present
-  - name: Backup existing httpd configuration (if not already backed up)
-    ansible.builtin.command: cp -n "{{ httpd_config_path }}" "{{ httpd_config_backup_path
-      }}"
-    args:
-      creates: '{{ httpd_config_backup_path }}'
-    changed_when: false
-  - name: Deploy the corrected httpd configuration
-    ansible.builtin.template:
-      src: '{{ httpd_config_src }}'
-      dest: '{{ httpd_config_path }}'
-      owner: root
-      group: root
-      mode: '0644'
+  - name: Ensure the main httpd configuration file has correct ownership and permissions
+    ansible.builtin.file:
+      path: '{{ httpd_conf_path }}'
+      owner: '{{ httpd_user }}'
+      group: '{{ httpd_group }}'
+      mode: '{{ httpd_conf_mode }}'
     notify: Restart httpd
-  - name: Validate httpd configuration syntax
-    ansible.builtin.command: apachectl configtest
-    register: configtest_result
-    changed_when: false
-    failed_when: configtest_result.rc != 0
-  - name: Ensure httpd service is enabled and running
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       enabled: true
       state: started
+  - name: Gather service facts for verification
+    ansible.builtin.service_facts: null
+  - name: Verify that httpd service is running
+    ansible.builtin.assert:
+      that:
+      - '''{{ httpd_service_name }}'' in services'
+      - services['{{ httpd_service_name }}'].state == 'running'
+      fail_msg: httpd service is not running after remediation.
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
