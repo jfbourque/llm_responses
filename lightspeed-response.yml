@@ -1,28 +1,48 @@
-- name: Remediate Apache httpd service issue on web.sandbox5146.opentlc.com
+- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
     httpd_service_name: httpd
-    httpd_package_name: httpd
-    httpd_config_test_cmd: /usr/sbin/httpd -t
+    httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
   tasks:
-  - name: Ensure the Apache HTTP Server package is installed
+  - name: Ensure httpd package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
+      name: '{{ httpd_service_name }}'
       state: present
-    notify: Restart httpd
-  - name: Validate Apache configuration syntax
-    ansible.builtin.command: '{{ httpd_config_test_cmd }}'
+  - name: Check if configuration backup exists
+    ansible.builtin.stat:
+      path: '{{ httpd_conf_backup_path }}'
+    register: backup_stat
+  - name: Create backup of the current httpd configuration if missing
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_path }}'
+      dest: '{{ httpd_conf_backup_path }}'
+      remote_src: true
+      mode: '0644'
+    when: not backup_stat.stat.exists
+  - name: Validate httpd configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t
+    args:
+      warn: false
     register: httpd_config_test
     changed_when: false
-    failed_when: httpd_config_test.rc != 0
+    ignore_errors: true
+  - name: Restore backup configuration when validation fails
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_backup_path }}'
+      dest: '{{ httpd_conf_path }}'
+      remote_src: true
+      mode: '0644'
+    when: httpd_config_test.rc != 0
+    notify: Restart httpd service
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: started
       enabled: true
   handlers:
-  - name: Restart httpd
+  - name: Restart httpd service
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
