@@ -1,40 +1,26 @@
-- name: Remediate Apache MPM configuration on web.sandbox5146.opentlc.com
+- name: Remediate Apache MPM configuration and ensure service is running
   hosts: all
   become: true
   vars:
-    apache_mpm: event
-    apache_mpm_load_line: LoadModule {{ apache_mpm }}_module modules/mod_{{ apache_mpm
-      }}.so
-    apache_conf_dir: /etc/httpd/conf.modules.d
-    apache_mpm_modules:
-    - prefork
-    - worker
-    - event
+    mpm_conf_path: /etc/httpd/conf.modules.d/00-mpm.conf
+    desired_mpm: event
+    mpm_modules:
+    - name: prefork
+      file: mod_prefork.so
+    - name: worker
+      file: mod_worker.so
+    - name: event
+      file: mod_event.so
   tasks:
-  - name: Find Apache module configuration files
-    ansible.builtin.find:
-      paths: '{{ apache_conf_dir }}'
-      patterns: '*.conf'
-      recurse: false
-    register: apache_conf_files
-  - name: Comment out any uncommented MPM LoadModule lines
-    ansible.builtin.replace:
-      path: '{{ item.path }}'
-      regexp: ^(?!\s*#)\s*LoadModule ({{ apache_mpm_modules | join("|") }})_module\s+.*$
-      replace: '# \g<0>'
-    loop: '{{ apache_conf_files.files }}'
-    notify: Restart httpd
-    when: apache_conf_files.matched > 0
-  - name: Ensure the desired MPM LoadModule line is present and active
+  - name: Ensure only the desired MPM module is loaded
     ansible.builtin.lineinfile:
-      path: '{{ item.path }}'
-      regexp: ^LoadModule {{ apache_mpm }}_module\s+.*$
-      line: '{{ apache_mpm_load_line }}'
+      path: '{{ mpm_conf_path }}'
+      regexp: ^#?LoadModule mpm_{{ item.name }}_module
+      line: '{{ '''' if item.name == desired_mpm else ''#'' }}LoadModule mpm_{{ item.name
+        }}_module modules/{{ item.file }}'
       state: present
-      insertafter: EOF
-    loop: '{{ apache_conf_files.files }}'
+    loop: '{{ mpm_modules }}'
     notify: Restart httpd
-    when: apache_conf_files.matched > 0
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
