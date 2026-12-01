@@ -1,29 +1,35 @@
-- name: Remediate httpd.service MPM configuration issue
+- name: Remediate Apache MPM configuration and ensure httpd service is running
   hosts: all
   become: true
   vars:
-    httpd_conf_path: /etc/httpd/conf.modules.d/00-mpm.conf
-    mpm_module_line: LoadModule mpm_prefork modules/mod_mpm_prefork.so
+    mpm_conf_path: /etc/httpd/conf.modules.d/00-mpm.conf
+    desired_mpm: prefork
     httpd_service_name: httpd
+    mpms:
+    - prefork
+    - worker
+    - event
   tasks:
-  - name: Ensure the required MPM module line is present
+  - name: Ensure the desired MPM module line is present and uncommented
     ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^LoadModule\s+mpm_.*\s+modules/mod_mpm_.*\.so
-      line: '{{ mpm_module_line }}'
+      path: '{{ mpm_conf_path }}'
+      regexp: ^#?LoadModule\s+{{ desired_mpm }}_module
+      line: LoadModule {{ desired_mpm }}_module modules/mod_{{ desired_mpm }}.so
       state: present
-      insertafter: EOF
-      backup: true
     notify: Restart httpd
-  - name: Ensure httpd package is installed
-    ansible.builtin.yum:
-      name: httpd
+  - name: Ensure all other MPM module lines are commented out
+    ansible.builtin.lineinfile:
+      path: '{{ mpm_conf_path }}'
+      regexp: ^#?LoadModule\s+{{ item }}_module
+      line: '#LoadModule {{ item }}_module modules/mod_{{ item }}.so'
       state: present
-  - name: Ensure httpd service is enabled and running
+    loop: '{{ mpms | reject(''equalto'', desired_mpm) | list }}'
+    notify: Restart httpd
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      state: started
       enabled: true
+      state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
