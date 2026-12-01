@@ -1,31 +1,53 @@
-- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
+- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
     httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_template: httpd.conf.j2
-    httpd_listen_port: 80
+    httpd_systemd_override_dir: /etc/systemd/system/{{ httpd_service_name }}.service.d
+    httpd_systemd_override_file: '{{ httpd_systemd_override_dir }}/override.conf'
+    httpd_restart_delay: 5
+    httpd_restart_policy: on-failure
   tasks:
-  - name: Ensure the httpd package is installed
-    ansible.builtin.yum:
-      name: httpd
-      state: present
-  - name: Deploy the main httpd configuration file
-    ansible.builtin.template:
-      src: '{{ httpd_conf_template }}'
-      dest: '{{ httpd_conf_path }}'
+  - name: Validate Apache configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t -f {{ httpd_conf_path }}
+    register: httpd_config_test
+    changed_when: false
+    failed_when: httpd_config_test.rc != 0
+    ignore_errors: false
+  - name: Ensure systemd override directory exists
+    ansible.builtin.file:
+      path: '{{ httpd_systemd_override_dir }}'
+      state: directory
+      owner: root
+      group: root
+      mode: '0755'
+  - name: Deploy systemd override to adjust restart behavior
+    ansible.builtin.copy:
+      dest: '{{ httpd_systemd_override_file }}'
       owner: root
       group: root
       mode: '0644'
-    notify: Restart httpd service
+      content: '[Service]
+
+        Restart={{ httpd_restart_policy }}
+
+        RestartSec={{ httpd_restart_delay }}s
+
+        '
+    notify:
+    - Reload systemd daemon
+    - Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       enabled: true
       state: started
   handlers:
-  - name: Restart httpd service
+  - name: Reload systemd daemon
+    ansible.builtin.systemd:
+      daemon_reload: true
+  - name: Restart httpd
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
