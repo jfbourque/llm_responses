@@ -1,52 +1,37 @@
-- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
+- name: Remediate and ensure httpd service is running
   hosts: all
   become: true
   vars:
     httpd_service_name: httpd
+    httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_systemd_override_dir: /etc/systemd/system/{{ httpd_service_name }}.service.d
-    httpd_systemd_override_file: '{{ httpd_systemd_override_dir }}/override.conf'
-    httpd_restart_delay: 5
-    httpd_restart_policy: on-failure
+    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
+    httpd_binary_path: /usr/sbin/httpd
   tasks:
-  - name: Validate Apache configuration syntax
-    ansible.builtin.command: /usr/sbin/httpd -t -f {{ httpd_conf_path }}
-    register: httpd_config_test
-    changed_when: false
-    failed_when: httpd_config_test.rc != 0
-    ignore_errors: false
-  - name: Ensure systemd override directory exists
-    ansible.builtin.file:
-      path: '{{ httpd_systemd_override_dir }}'
-      state: directory
-      owner: root
-      group: root
-      mode: '0755'
-  - name: Deploy systemd override to adjust restart behavior
+  - name: Ensure the httpd package is installed
+    ansible.builtin.yum:
+      name: '{{ httpd_package_name }}'
+      state: present
+  - name: Backup the Apache configuration file if a backup does not yet exist
     ansible.builtin.copy:
-      dest: '{{ httpd_systemd_override_file }}'
-      owner: root
-      group: root
-      mode: '0644'
-      content: '[Service]
-
-        Restart={{ httpd_restart_policy }}
-
-        RestartSec={{ httpd_restart_delay }}s
-
-        '
-    notify:
-    - Reload systemd daemon
-    - Restart httpd
-  - name: Ensure httpd service is enabled and started
+      src: '{{ httpd_conf_path }}'
+      dest: '{{ httpd_conf_backup_path }}'
+      remote_src: true
+      force: false
+      mode: preserve
+    register: backup_result
+  - name: Validate Apache configuration syntax
+    ansible.builtin.command: '{{ httpd_binary_path }} -t'
+    register: httpd_configtest
+    changed_when: false
+    failed_when: httpd_configtest.rc != 0
+    notify: Restart httpd
+  - name: Ensure the httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      enabled: true
       state: started
+      enabled: true
   handlers:
-  - name: Reload systemd daemon
-    ansible.builtin.systemd:
-      daemon_reload: true
   - name: Restart httpd
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
