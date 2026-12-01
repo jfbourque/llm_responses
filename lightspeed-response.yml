@@ -1,70 +1,48 @@
-- name: Remediate httpd.service rapid‑restart issue on web.sandbox5146.opentlc.com
+- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_package_name: httpd
     httpd_service_name: httpd
-    httpd_config_path: /etc/httpd/conf/httpd.conf
-    systemd_override_dir: /etc/systemd/system/{{ httpd_service_name }}.service.d
-    systemd_override_file: '{{ systemd_override_dir }}/limits.conf'
-    start_limit_burst: 10
-    start_limit_interval_sec: 60
+    httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_test_cmd: /usr/sbin/httpd -t
+    httpd_conf_content: "ServerRoot \"/etc/httpd\"\nListen 80\nLoadModule mpm_event_module
+      modules/mod_mpm_event.so\nLoadModule authz_core_module modules/mod_authz_core.so\nLoadModule
+      dir_module modules/mod_dir.so\nLoadModule mime_module modules/mod_mime.so\nLoadModule
+      log_config_module modules/mod_log_config.so\nLoadModule alias_module modules/mod_alias.so\n<IfModule
+      dir_module>\n    DirectoryIndex index.html\n</IfModule>\nDocumentRoot \"/var/www/html\"\n<Directory
+      \"/var/www\">\n    AllowOverride None\n    Require all granted\n</Directory>\nErrorLog
+      \"logs/error_log\"\nCustomLog \"logs/access_log\" combined\n"
   tasks:
-  - name: Ensure required packages are installed
+  - name: Ensure Apache HTTP server package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
+      name: httpd
       state: present
-  - name: Verify Apache configuration syntax
-    ansible.builtin.command: '{{ httpd_service_name }} -t'
-    args:
-      warn: false
+  - name: Validate Apache configuration syntax
+    ansible.builtin.command: '{{ httpd_test_cmd }}'
     register: httpd_config_test
     changed_when: false
-    failed_when: httpd_config_test.rc != 0
-    notify: Restart httpd
-  - name: Create systemd drop‑in directory
-    ansible.builtin.file:
-      path: '{{ systemd_override_dir }}'
-      state: directory
-      mode: '0755'
-  - name: Deploy systemd limit override to relax start‑limit protection
+    ignore_errors: true
+  - name: Deploy a known‑good httpd configuration when syntax check fails
     ansible.builtin.copy:
-      dest: '{{ systemd_override_file }}'
-      content: '[Service]
-
-        # Allow more rapid restarts during remediation
-
-        Restart=always
-
-        RestartSec=5s
-
-
-        [Unit]
-
-        StartLimitBurst={{ start_limit_burst }}
-
-        StartLimitIntervalSec={{ start_limit_interval_sec }}
-
-        '
+      dest: '{{ httpd_conf_path }}'
+      content: '{{ httpd_conf_content }}'
       owner: root
       group: root
       mode: '0644'
-    notify:
-    - Reload systemd daemon
-    - Restart httpd
+    when: httpd_config_test.rc != 0
+    notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       enabled: true
       state: started
+  - name: Verify httpd service is active
+    ansible.builtin.command: systemctl is-active {{ httpd_service_name }}
+    register: httpd_status
+    changed_when: false
+    failed_when: httpd_status.stdout != "active"
   handlers:
-  - name: Reload systemd daemon
-    ansible.builtin.command: systemctl daemon-reload
-    listen: Reload systemd daemon
-    become: true
   - name: Restart httpd
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
-    listen: Restart httpd
-    become: true
