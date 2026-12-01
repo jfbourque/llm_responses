@@ -1,34 +1,25 @@
-- name: Remediate Apache httpd.service startup issue
+- name: remediate httpd service configuration
   hosts: all
   become: true
   vars:
     httpd_conf_path: /etc/httpd/conf/httpd.conf
     httpd_user: apache
-    httpd_service_name: httpd
-    httpd_restart_handler: Restart httpd
   tasks:
-  - name: Ensure a backup of the original httpd configuration exists
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_path }}'
-      dest: '{{ httpd_conf_path }}.bak_{{ ansible_date_time.iso8601_basic_short }}'
-      remote_src: true
-      mode: preserve
-    when: not ansible_check_mode
-  - name: Correct the 'User' directive in httpd.conf
+  - name: Ensure correct User directive in httpd.conf
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^\\s*User\\s+.*
+      regexp: ^\s*#?\s*User\s+.*
       line: User {{ httpd_user }}
       state: present
-      backrefs: false
-    notify: '{{ httpd_restart_handler }}'
-  - name: Ensure the httpd service is enabled and started
+      backup: true
+    notify: Restart httpd
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      enabled: true
+      name: httpd
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: httpd
       state: restarted
