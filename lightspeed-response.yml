@@ -1,60 +1,31 @@
-- name: Remediate and ensure httpd service is running
+- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    service_name: httpd
-    package_name: httpd
+    httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
-    httpd_configtest_cmd: /usr/sbin/httpd -t
+    httpd_conf_template: httpd.conf.j2
+    httpd_listen_port: 80
   tasks:
-  - name: Gather service facts
-    ansible.builtin.service_facts: null
-  - name: Ensure a backup of the current httpd configuration exists
-    ansible.builtin.stat:
-      path: '{{ httpd_conf_backup_path }}'
-    register: backup_stat
-  - name: Create backup of httpd.conf if missing
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_path }}'
-      dest: '{{ httpd_conf_backup_path }}'
-      remote_src: true
-      backup: false
-    when: not backup_stat.stat.exists
-  - name: Validate the httpd configuration syntax
-    ansible.builtin.command: '{{ httpd_configtest_cmd }}'
-    register: config_test
-    changed_when: false
-    failed_when: config_test.rc != 0
+  - name: Ensure the httpd package is installed
+    ansible.builtin.yum:
+      name: httpd
+      state: present
+  - name: Deploy the main httpd configuration file
+    ansible.builtin.template:
+      src: '{{ httpd_conf_template }}'
+      dest: '{{ httpd_conf_path }}'
+      owner: root
+      group: root
+      mode: '0644'
+    notify: Restart httpd service
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ service_name }}'
-      state: started
+      name: '{{ httpd_service_name }}'
       enabled: true
-  rescue:
-  - name: Reinstall httpd package to restore default configuration
-    ansible.builtin.yum:
-      name: '{{ package_name }}'
-      state: latest
-    notify: Restart httpd
-  - name: Restore original configuration backup (optional)
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_backup_path }}'
-      dest: '{{ httpd_conf_path }}'
-      remote_src: true
-    notify: Restart httpd
-  - name: Re‑validate the restored httpd configuration syntax
-    ansible.builtin.command: '{{ httpd_configtest_cmd }}'
-    register: post_restore_test
-    changed_when: false
-    failed_when: post_restore_test.rc != 0
-  - name: Ensure httpd service is enabled and started after remediation
-    ansible.builtin.service:
-      name: '{{ service_name }}'
       state: started
-      enabled: true
   handlers:
-  - name: Restart httpd
+  - name: Restart httpd service
     ansible.builtin.service:
-      name: '{{ service_name }}'
+      name: '{{ httpd_service_name }}'
       state: restarted
