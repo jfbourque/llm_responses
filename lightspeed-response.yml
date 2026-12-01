@@ -1,72 +1,39 @@
-- name: remediate httpd service failure on web.sandbox5146.opentlc.com
+- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_service_name: httpd
+    httpd_package: httpd
+    httpd_service: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_backup_path: /etc/httpd/conf/httpd.conf.bak
-    httpd_listen_ports:
-    - 80
-    - 443
-    firewalld_service: http
-    firewalld_permanent: true
-    firewalld_state: enabled
-    httpd_selinux_enabled: true
+    httpd_listen_port: 80
+    firewalld_service_name: http
   tasks:
-  - name: Ensure firewalld is installed and running
-    ansible.builtin.service:
-      name: firewalld
-      state: started
-      enabled: true
-  - name: Open required HTTP ports in firewalld
-    ansible.builtin.firewalld:
-      service: '{{ firewalld_service }}'
-      port: '{{ item }}/tcp'
-      permanent: '{{ firewalld_permanent }}'
-      state: '{{ firewalld_state }}'
-      immediate: true
-    loop: '{{ httpd_listen_ports }}'
-    notify: Reload firewalld
-  - name: Backup existing httpd configuration (if not already backed up)
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_path }}'
-      dest: '{{ httpd_backup_path }}'
-      remote_src: true
-      backup: false
-      force: false
-    when: not lookup('ansible.builtin.file', httpd_backup_path, errors='ignore')
-  - name: Ensure required Listen directives are present
+  - name: Install the Apache HTTP Server package
+    ansible.builtin.yum:
+      name: '{{ httpd_package }}'
+      state: present
+  - name: Ensure the Listen directive is set to the desired port
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^Listen\s+{{ item }}$
-      line: Listen {{ item }}
+      regexp: ^Listen\s+
+      line: Listen {{ httpd_listen_port }}
       state: present
       insertafter: ^#?Listen
-    loop: '{{ httpd_listen_ports }}'
     notify: Restart httpd
-  - name: Validate httpd configuration syntax
-    ansible.builtin.command: /usr/sbin/httpd -t
-    register: httpd_syntax
-    changed_when: false
-    failed_when: httpd_syntax.rc != 0
-    notify: Restart httpd
-  - name: Ensure SELinux boolean httpd_can_network_connect is on (if SELinux is enforcing)
-    ansible.builtin.seboolean:
-      name: httpd_can_network_connect
-      state: '{{ ''on'' if httpd_selinux_enabled else ''off'' }}'
-      persistent: true
-    when: ansible_facts.selinux.status == "enabled"
+  - name: Open HTTP port in firewalld (if firewalld is active)
+    ansible.builtin.firewalld:
+      service: '{{ firewalld_service_name }}'
+      permanent: true
+      state: enabled
+      immediate: true
+    when: ansible_facts.services['firewalld.service'] is defined
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      state: started
+      name: '{{ httpd_service }}'
       enabled: true
+      state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ httpd_service }}'
       state: restarted
-  - name: Reload firewalld
-    ansible.builtin.service:
-      name: firewalld
-      state: reloaded
