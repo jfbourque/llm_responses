@@ -1,33 +1,38 @@
-- name: Remediate Apache MPM conflict on web server
+- name: Remediate Apache MPM configuration on the affected host
   hosts: all
   become: true
   vars:
-    mpm_conf_path: /etc/httpd/conf.modules.d/00-mpm.conf
-    desired_mpm: prefork
-    unwanted_mpms:
-    - worker
-    - event
-    prefork_line: LoadModule prefork_module modules/mod_prefork.so
+    httpd_conf_dir: /etc/httpd/conf.modules.d
+    mpm_conf_file: 00-mpm.conf
+    desired_mpm:
+      name: mpm_prefork_module
+      so: modules/mod_mpm_prefork.so
+    mpm_modules:
+    - name: mpm_prefork_module
+      so: modules/mod_mpm_prefork.so
+    - name: mpm_worker_module
+      so: modules/mod_mpm_worker.so
+    - name: mpm_event_module
+      so: modules/mod_mpm_event.so
+    - name: mpm_itk_module
+      so: modules/mod_mpm_itk.so
   tasks:
-  - name: Ensure unwanted MPM modules are disabled
-    ansible.builtin.replace:
-      path: '{{ mpm_conf_path }}'
-      regexp: '^LoadModule ({{ item }}_module) '
-      replace: '#LoadModule \1 '
-    loop: '{{ unwanted_mpms }}'
-    notify: Restart httpd
-  - name: Ensure the desired MPM module is enabled (uncommented)
+  - name: Ensure only the desired MPM is loaded and others are commented out
     ansible.builtin.lineinfile:
-      path: '{{ mpm_conf_path }}'
-      regexp: ^#?LoadModule {{ desired_mpm }}_module
-      line: '{{ prefork_line }}'
+      path: '{{ httpd_conf_dir }}/{{ mpm_conf_file }}'
+      regexp: '^#?LoadModule {{ item.name }} '
+      line: '{% if item.name == desired_mpm.name %} LoadModule {{ desired_mpm.name
+        }} {{ desired_mpm.so }} {% else %} #LoadModule {{ item.name }} {{ item.so
+        }} {% endif %}'
       state: present
+      backrefs: false
+    loop: '{{ mpm_modules }}'
     notify: Restart httpd
-  - name: Ensure httpd service is enabled and running
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
-      state: started
       enabled: true
+      state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
