@@ -1,54 +1,53 @@
-- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
+- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_service_name: httpd
     httpd_package_name: httpd
+    httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_includes:
-    - /etc/httpd/conf.d
-    - /etc/httpd/conf.modules.d
-    httpd_conf_template: httpd.conf.j2
-    httpd_ports:
-    - 80
-    - 443
+    httpd_error_log_path: /var/log/httpd/error_log
+    httpd_listen_port: 80
+    httpd_user: apache
+    httpd_group: apache
   tasks:
-  - name: Ensure Apache package is installed
-    ansible.builtin.package:
+  - name: Ensure the Apache HTTP Server package is installed
+    ansible.builtin.yum:
       name: '{{ httpd_package_name }}'
       state: present
-  - name: Deploy a validated httpd configuration file
-    ansible.builtin.template:
-      src: '{{ httpd_conf_template }}'
-      dest: '{{ httpd_conf_path }}'
-      owner: root
-      group: root
-      mode: '0644'
-      backup: true
+  - name: Ensure the Listen directive is present and correct
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^Listen\s+
+      line: Listen {{ httpd_listen_port }}
+      state: present
+      insertafter: ^#Listen
     notify: Restart httpd
-  - name: Verify httpd configuration syntax
-    ansible.builtin.command: '{{ httpd_service_name }} -t
-
-      '
+  - name: Ensure the ServerName directive is present (prevent name lookup errors)
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^ServerName\s+
+      line: ServerName {{ inventory_hostname }}
+      state: present
+    notify: Restart httpd
+  - name: Ensure the correct User directive is set
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^User\s+
+      line: User {{ httpd_user }}
+      state: present
+    notify: Restart httpd
+  - name: Ensure the correct Group directive is set
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^Group\s+
+      line: Group {{ httpd_group }}
+      state: present
+    notify: Restart httpd
+  - name: Validate Apache configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t
     register: httpd_config_test
     changed_when: false
     failed_when: httpd_config_test.rc != 0
-    args:
-      warn: false
-  - name: Ensure required ports are allowed in firewalld (if firewalld is present)
-    ansible.builtin.service_facts: null
-    register: svc_facts
-  - name: Open HTTP and HTTPS ports in firewalld
-    ansible.builtin.firewalld:
-      service: '{{ item }}'
-      permanent: true
-      state: enabled
-      immediate: true
-    loop:
-    - http
-    - https
-    when: '''firewalld'' in svc_facts.services and svc_facts.services[''firewalld''].state
-      == ''running'''
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
