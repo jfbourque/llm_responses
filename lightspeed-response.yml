@@ -1,35 +1,54 @@
-- name: remediate httpd.service failure on web.sandbox5146.opentlc.com
+- name: Remediate httpd service failures on the affected host
   hosts: all
   become: true
   vars:
-    httpd_service_name: httpd
+    httpd_service: httpd
+    httpd_package: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
-    httpd_test_command: /usr/sbin/httpd -t
+    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.backup
+    httpd_test_cmd: /usr/sbin/httpd -t
   tasks:
-  - name: Ensure a backup of the current httpd configuration exists
+  - name: Ensure the httpd package is installed
+    ansible.builtin.package:
+      name: '{{ httpd_package }}'
+      state: present
+  - name: Check if a backup of the httpd configuration already exists
+    ansible.builtin.stat:
+      path: '{{ httpd_conf_backup_path }}'
+    register: backup_stat
+  - name: Create a backup of the current httpd configuration (if not already present)
     ansible.builtin.copy:
       src: '{{ httpd_conf_path }}'
       dest: '{{ httpd_conf_backup_path }}'
       remote_src: true
-      owner: root
-      group: root
       mode: '0644'
-      backup: false
-    register: httpd_conf_backup
-    changed_when: false
-  - name: Validate httpd configuration syntax
-    ansible.builtin.command: '{{ httpd_test_command }}'
+    when: not backup_stat.stat.exists
+  - name: Validate the httpd configuration syntax
+    ansible.builtin.command: '{{ httpd_test_cmd }}'
     register: httpd_config_test
-    failed_when: httpd_config_test.rc != 0
     changed_when: false
-  - name: Ensure httpd service is enabled and started
+    ignore_errors: true
+  - name: Restore the previous configuration if the syntax test fails
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_backup_path }}'
+      dest: '{{ httpd_conf_path }}'
+      remote_src: true
+      mode: '0644'
+    when: httpd_config_test.rc != 0
+    notify: Restart httpd
+  - name: Fail the play if the configuration remains invalid after restoration
+    ansible.builtin.fail:
+      msg: 'httpd configuration is invalid even after restoring the backup. Check
+        {{ httpd_conf_path }} and the error output below: {{ httpd_config_test.stderr
+        }}'
+    when: httpd_config_test.rc != 0
+  - name: Ensure httpd service is enabled and running
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ httpd_service }}'
       enabled: true
       state: started
   handlers:
-  - name: restart httpd
+  - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ httpd_service }}'
       state: restarted
