@@ -1,23 +1,40 @@
-- name: Remediate httpd.service failure on the affected server
+- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_conf_path: /etc/httpd/conf/httpd.conf
-    invalid_directive: InvalidDirectiveHere
+    httpd_package_name: httpd
     httpd_service_name: httpd
+    httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_ports:
+    - 80
+    - 443
+    httpd_conf_template: httpd.conf.j2
   tasks:
-  - name: Remove the invalid directive from the Apache configuration
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^\s*{{ invalid_directive }}\b.*
-      state: absent
-      backup: true
+  - name: Ensure required Apache package is installed
+    ansible.builtin.package:
+      name: '{{ httpd_package_name }}'
+      state: present
+  - name: Verify required ports are free
+    ansible.builtin.command: ss -ltn "sport = :{{ item }}"
+    register: port_check
+    changed_when: false
+    failed_when: port_check.stdout != ""
+    loop: '{{ httpd_ports }}'
+    loop_control:
+      label: Port {{ item }}
+  - name: Deploy Apache configuration file
+    ansible.builtin.template:
+      src: '{{ httpd_conf_template }}'
+      dest: '{{ httpd_conf_path }}'
+      owner: root
+      group: root
+      mode: '0644'
     notify: Restart httpd
-  - name: Ensure the httpd service is enabled and running
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      enabled: true
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
