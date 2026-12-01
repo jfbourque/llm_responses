@@ -1,24 +1,27 @@
-- name: Remediate Apache httpd configuration and ensure service is running
+- name: Remediate Apache httpd service configuration
   hosts: all
   become: true
   vars:
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    apache_user: apache
+    httpd_user: apache
+    httpd_service_name: httpd
   tasks:
   - name: Ensure the correct User directive is present in httpd.conf
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
       regexp: ^\s*User\s+
-      line: User {{ apache_user }}
+      line: User {{ httpd_user }}
       state: present
+      insertafter: ^#?ServerRoot
+      backup: true
     notify: Restart httpd
-  - name: Ensure httpd service is enabled and started
+  - name: Ensure httpd service is enabled and running
     ansible.builtin.service:
-      name: httpd
-      enabled: true
+      name: '{{ httpd_service_name }}'
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: httpd
+      name: '{{ httpd_service_name }}'
       state: restarted
