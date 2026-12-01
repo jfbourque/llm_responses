@@ -1,52 +1,31 @@
-- name: Remediate Apache httpd service configuration on the affected host
+- name: Remediate httpd.service configuration issue
   hosts: all
   become: true
   vars:
     httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_service_name: httpd
     httpd_user: apache
     httpd_group: apache
-    httpd_service_name: httpd
   tasks:
-  - name: Ensure the httpd configuration file exists
-    ansible.builtin.stat:
-      path: '{{ httpd_conf_path }}'
-    register: httpd_conf_stat
-    failed_when: not httpd_conf_stat.stat.exists
-    tags: validation
-  - name: Ensure the correct 'User' directive is present
+  - name: Ensure correct User directive in httpd configuration
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^\s*User\s+
+      regexp: ^\s*User\s+.*
       line: User {{ httpd_user }}
       state: present
-      backup: true
     notify: Restart httpd
-    tags: config
-  - name: Ensure the correct 'Group' directive is present
+  - name: Ensure correct Group directive in httpd configuration
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^\s*Group\s+
+      regexp: ^\s*Group\s+.*
       line: Group {{ httpd_group }}
       state: present
-      backup: true
     notify: Restart httpd
-    tags: config
-  - name: Ensure core mpm module is loaded (required for User/Group directives)
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      insertafter: ^#?LoadModule
-      regexp: ^LoadModule\s+mpm_prefork_module
-      line: LoadModule mpm_prefork_module modules/mod_mpm_prefork.so
-      state: present
-      backup: true
-    notify: Restart httpd
-    tags: modules
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      state: started
       enabled: true
-    tags: service
+      state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
