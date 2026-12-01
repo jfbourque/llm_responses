@@ -1,53 +1,55 @@
-- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
+- name: Remediate Apache httpd service failure
   hosts: all
   become: true
   vars:
-    httpd_pkg: httpd
-    httpd_service: httpd
+    httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_listen_port: 80
-    httpd_required_directives:
-    - directive: Listen
-      value: '{{ httpd_listen_port }}'
-    - directive: ServerName
-      value: localhost
+    httpd_backup_path: /etc/httpd/conf/httpd.conf.backup
+    httpd_port: 80
+    httpd_config_test_cmd: /usr/sbin/apachectl configtest
   tasks:
-  - name: Ensure Apache package is installed
-    ansible.builtin.yum:
-      name: '{{ httpd_pkg }}'
+  - name: Ensure the httpd package is installed
+    ansible.builtin.package:
+      name: httpd
       state: present
-  - name: Ensure required ports are not occupied
-    ansible.builtin.command: ss -tlnp
+  - name: Backup the current httpd configuration (if not already backed up)
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_path }}'
+      dest: '{{ httpd_backup_path }}'
+      remote_src: true
+      force: false
+    when: not lookup('ansible.builtin.file', httpd_backup_path, errors='ignore')
+  - name: Verify that no other service is listening on the HTTP port {{ httpd_port
+      }}
+    ansible.builtin.command: ss -ltnp
     register: ss_output
     changed_when: false
-  - name: Fail if required HTTP port is already in use
+  - name: Fail if another process is using port {{ httpd_port }}
     ansible.builtin.fail:
-      msg: Port {{ httpd_listen_port }} is already in use. Resolve the conflict before
-        proceeding.
-    when: ss_output.stdout | regex_search(':' + httpd_listen_port + '\\s') is not
-      none
-  - name: Ensure required Apache directives are present in the main config
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^{{ item.directive }}\\s+
-      line: '{{ item.directive }} {{ item.value }}'
-      state: present
-      backup: true
-      insertafter: EOF
-    loop: '{{ httpd_required_directives }}'
-    notify: Restart httpd
-  - name: Verify Apache configuration syntax
-    ansible.builtin.command: apachectl configtest
-    register: configtest
+      msg: Port {{ httpd_port }} is already in use by another process. Resolve the
+        conflict before proceeding.
+    when: ss_output.stdout is search(':"{{ httpd_port }}"')
+  - name: Run Apache configuration test
+    ansible.builtin.command: '{{ httpd_config_test_cmd }}'
+    register: configtest_result
     changed_when: false
-    failed_when: configtest.rc != 0
+    failed_when: configtest_result.rc != 0
+  - name: Deploy a known‑good httpd configuration when config test fails
+    ansible.builtin.copy:
+      src: files/httpd.conf
+      dest: '{{ httpd_conf_path }}'
+      owner: root
+      group: root
+      mode: '0644'
+    notify: Restart httpd
+    when: configtest_result.rc != 0
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       enabled: true
       state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       state: restarted
