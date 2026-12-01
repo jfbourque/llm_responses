@@ -1,49 +1,41 @@
-- name: Remediate Apache httpd service failure
+- name: Remediate httpd.service failure on RHEL host
   hosts: all
   become: true
   vars:
     httpd_service_name: httpd
+    httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_backup_path: /etc/httpd/conf/httpd.conf.backup
-    httpd_port: 80
-    httpd_config_test_cmd: /usr/sbin/apachectl configtest
+    httpd_conf_template: httpd.conf.j2
+    httpd_required_ports:
+    - 80
+    - 443
   tasks:
   - name: Ensure the httpd package is installed
-    ansible.builtin.package:
-      name: httpd
+    ansible.builtin.yum:
+      name: '{{ httpd_package_name }}'
       state: present
-  - name: Backup the current httpd configuration (if not already backed up)
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_path }}'
-      dest: '{{ httpd_backup_path }}'
-      remote_src: true
-      force: false
-    when: not lookup('ansible.builtin.file', httpd_backup_path, errors='ignore')
-  - name: Verify that no other service is listening on the HTTP port {{ httpd_port
-      }}
-    ansible.builtin.command: ss -ltnp
-    register: ss_output
-    changed_when: false
-  - name: Fail if another process is using port {{ httpd_port }}
-    ansible.builtin.fail:
-      msg: Port {{ httpd_port }} is already in use by another process. Resolve the
-        conflict before proceeding.
-    when: ss_output.stdout is search(':"{{ httpd_port }}"')
-  - name: Run Apache configuration test
-    ansible.builtin.command: '{{ httpd_config_test_cmd }}'
-    register: configtest_result
-    changed_when: false
-    failed_when: configtest_result.rc != 0
-  - name: Deploy a known‑good httpd configuration when config test fails
-    ansible.builtin.copy:
-      src: files/httpd.conf
+  - name: Deploy the httpd configuration from a template
+    ansible.builtin.template:
+      src: '{{ httpd_conf_template }}'
       dest: '{{ httpd_conf_path }}'
       owner: root
       group: root
       mode: '0644'
     notify: Restart httpd
-    when: configtest_result.rc != 0
-  - name: Ensure httpd service is enabled and started
+  - name: Verify httpd configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t
+    register: httpd_configtest
+    changed_when: false
+    failed_when: httpd_configtest.rc != 0
+  - name: Ensure required HTTP/HTTPS ports are allowed in firewalld
+    ansible.builtin.firewalld:
+      port: '{{ item }}/tcp'
+      permanent: true
+      state: enabled
+      immediate: true
+    loop: '{{ httpd_required_ports }}'
+    notify: Reload firewalld
+  - name: Ensure the httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       enabled: true
@@ -53,3 +45,7 @@
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
+  - name: Reload firewalld
+    ansible.builtin.service:
+      name: firewalld
+      state: reloaded
