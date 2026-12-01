@@ -1,37 +1,37 @@
-- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
+- name: Remediate and ensure Apache httpd service is running
   hosts: all
   become: true
   vars:
-    httpd_package_name: httpd
-    httpd_service_name: httpd
+    httpd_service: httpd
+    httpd_package: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_template: httpd.conf.j2
-    httpd_test_cmd: /usr/sbin/httpd -t
+    httpd_conf_owner: root
+    httpd_conf_group: apache
+    httpd_conf_mode: '0644'
   tasks:
-  - name: Ensure the Apache package is installed
+  - name: Install httpd package
     ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
+      name: '{{ httpd_package }}'
       state: present
-  - name: Deploy the Apache configuration file
-    ansible.builtin.template:
-      src: '{{ httpd_conf_template }}'
-      dest: '{{ httpd_conf_path }}'
-      owner: root
-      group: root
-      mode: '0644'
+  - name: Ensure httpd configuration file has correct ownership and permissions
+    ansible.builtin.file:
+      path: '{{ httpd_conf_path }}'
+      owner: '{{ httpd_conf_owner }}'
+      group: '{{ httpd_conf_group }}'
+      mode: '{{ httpd_conf_mode }}'
     notify: Restart httpd
   - name: Validate Apache configuration syntax
-    ansible.builtin.command: '{{ httpd_test_cmd }}'
-    register: httpd_config_test
+    ansible.builtin.command: apachectl configtest
+    register: httpd_configtest
     changed_when: false
-    failed_when: httpd_config_test.rc != 0
+    failed_when: httpd_configtest.rc != 0
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ httpd_service }}'
       enabled: true
       state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ httpd_service }}'
       state: restarted
