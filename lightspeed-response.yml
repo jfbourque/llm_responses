@@ -1,28 +1,18 @@
-- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
+- name: Remediate Apache httpd service on the affected host
   hosts: all
   become: true
   vars:
-    httpd_service_name: httpd
-    httpd_package_name: httpd
+    httpd_pkg: httpd
+    httpd_service: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
     httpd_conf_template: httpd.conf.j2
-    httpd_listen_port: 80
-    firewall_service_name: http
   tasks:
   - name: Ensure the httpd package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
+      name: '{{ httpd_pkg }}'
       state: present
-  - name: Ensure the Apache listen port is correctly configured
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^Listen\s+
-      line: Listen {{ httpd_listen_port }}
-      state: present
-      create: true
-      backup: true
     notify: Restart httpd
-  - name: Deploy a full Apache configuration (if a custom template is required)
+  - name: Deploy a validated httpd configuration
     ansible.builtin.template:
       src: '{{ httpd_conf_template }}'
       dest: '{{ httpd_conf_path }}'
@@ -30,19 +20,18 @@
       group: root
       mode: '0644'
     notify: Restart httpd
-  - name: Ensure firewalld allows the HTTP service
-    ansible.builtin.firewalld:
-      service: '{{ firewall_service_name }}'
-      permanent: true
-      state: enabled
-      immediate: true
-  - name: Ensure the httpd service is enabled and started
+  - name: Verify Apache configuration syntax
+    ansible.builtin.command: /usr/sbin/apachectl configtest
+    register: apache_configtest
+    changed_when: false
+    failed_when: apache_configtest.rc != 0
+  - name: Ensure httpd service is enabled and running
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ httpd_service }}'
       enabled: true
       state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ httpd_service }}'
       state: restarted
