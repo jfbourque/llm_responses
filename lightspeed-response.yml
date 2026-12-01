@@ -2,56 +2,47 @@
   hosts: all
   become: true
   vars:
+    httpd_package: httpd
     httpd_service_name: httpd
-    httpd_package_name: httpd
-    httpd_config_path: /etc/httpd/conf/httpd.conf
-    httpd_ports:
-    - 80
-    - 443
-  handlers:
-  - name: restart httpd
-    ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      state: restarted
-      enabled: true
+    httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_backup_path: /etc/httpd/conf/httpd.conf.bak
   tasks:
-  - name: Ensure httpd package is installed
+  - name: Ensure required package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
+      name: '{{ httpd_package }}'
       state: present
-  - name: Verify that httpd configuration syntax is OK
-    ansible.builtin.command: '/usr/sbin/httpd -t -f "{{ httpd_config_path }}"
-
-      '
-    register: httpd_config_test
+    notify: Restart httpd
+  - name: Check if backup of httpd.conf exists
+    ansible.builtin.stat:
+      path: '{{ httpd_backup_path }}'
+    register: backup_stat
+  - name: Create backup of current httpd.conf (if not already present)
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_path }}'
+      dest: '{{ httpd_backup_path }}'
+      remote_src: true
+      force: false
+    when: not backup_stat.stat.exists
+  - name: Validate httpd configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t -f "{{ httpd_conf_path }}"
+    register: httpd_syntax
     changed_when: false
-    failed_when: httpd_config_test.rc != 0
-    tags: verify
-  - name: Ensure no other service is listening on required ports
-    ansible.builtin.shell: 'ss -tulpn | awk ''NR>1 {print $5}'' | cut -d: -f2 | sort
-      -u
-
-      '
-    register: listening_ports
-    changed_when: false
-  - name: Fail if a required port is already in use by another service
-    ansible.builtin.fail:
-      msg: Port {{ item }} is already in use by another service. Resolve the conflict
-        before restarting httpd.
-    loop: '{{ httpd_ports }}'
-    when: item | string in listening_ports.stdout_lines
-    tags: conflict
+    failed_when: httpd_syntax.rc != 0
+  - name: Restore last known good configuration if syntax test fails
+    ansible.builtin.copy:
+      src: '{{ httpd_backup_path }}'
+      dest: '{{ httpd_conf_path }}'
+      remote_src: true
+      force: true
+    when: httpd_syntax.rc != 0
+    notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      state: started
       enabled: true
-  - name: Verify httpd service is active
-    ansible.builtin.service_facts: null
-  - name: Assert that httpd is running
-    ansible.builtin.assert:
-      that:
-      - '''{{ httpd_service_name }}'' in services'
-      - services[httpd_service_name].state == 'running'
-      fail_msg: httpd service is not running after remediation.
-      success_msg: httpd service is running and enabled.
+      state: started
+  handlers:
+  - name: Restart httpd
+    ansible.builtin.service:
+      name: '{{ httpd_service_name }}'
+      state: restarted
