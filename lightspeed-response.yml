@@ -1,27 +1,51 @@
-- name: Remediate Apache httpd service on problematic host
+- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
+    httpd_package: httpd
     httpd_service_name: httpd
-    httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_listen_port: 80
-    httpd_listen_regex: ^\s*Listen\s+
+    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
+    httpd_conf_template: httpd.conf.j2
+  handlers:
+  - name: Restart httpd
+    ansible.builtin.service:
+      name: '{{ httpd_service_name }}'
+      state: restarted
+    listen: httpd_config_changed
   tasks:
   - name: Ensure httpd package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
+      name: '{{ httpd_package }}'
       state: present
-  - name: Ensure Listen directive is set to the desired port
-    ansible.builtin.lineinfile:
+  - name: Gather current httpd configuration status
+    ansible.builtin.stat:
       path: '{{ httpd_conf_path }}'
-      regexp: '{{ httpd_listen_regex }}'
-      line: Listen {{ httpd_listen_port }}
-      state: present
-      backup: true
-      insertafter: EOF
-    notify: Restart httpd
-  - name: Validate Apache configuration syntax
+    register: httpd_conf_stat
+  - name: Fail if httpd configuration is missing
+    ansible.builtin.fail:
+      msg: httpd configuration file {{ httpd_conf_path }} does not exist.
+    when: not httpd_conf_stat.stat.exists
+  - name: Backup existing httpd configuration (if not already backed up)
+    ansible.builtin.stat:
+      path: '{{ httpd_conf_backup_path }}'
+    register: httpd_backup_stat
+  - name: Create backup of current httpd configuration
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_path }}'
+      dest: '{{ httpd_conf_backup_path }}'
+      remote_src: true
+      mode: '0644'
+    when: not httpd_backup_stat.stat.exists
+  - name: Deploy validated httpd configuration
+    ansible.builtin.template:
+      src: '{{ httpd_conf_template }}'
+      dest: '{{ httpd_conf_path }}'
+      owner: root
+      group: root
+      mode: '0644'
+    notify: httpd_config_changed
+  - name: Verify httpd configuration syntax
     ansible.builtin.command: /usr/sbin/httpd -t
     register: httpd_syntax_check
     changed_when: false
@@ -31,8 +55,11 @@
       name: '{{ httpd_service_name }}'
       enabled: true
       state: started
-  handlers:
-  - name: Restart httpd
-    ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      state: restarted
+  - name: Verify httpd service is active
+    ansible.builtin.service_facts: null
+  - name: Assert httpd service is running
+    ansible.builtin.assert:
+      that:
+      - '''{{ httpd_service_name }}'' in services'
+      - services['{{ httpd_service_name }}'].state == 'running'
+      fail_msg: httpd service is not running after remediation.
