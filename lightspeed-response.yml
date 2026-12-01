@@ -1,35 +1,67 @@
-- name: Remediate httpd service configuration and ensure service is running
+- name: remediate httpd.service configuration issues
   hosts: all
   become: true
-  gather_facts: false
   vars:
     httpd_conf_path: /etc/httpd/conf/httpd.conf
     httpd_user: apache
-    httpd_service_name: httpd
+    mpm_module_name: mpm_event_module
+    mpm_module_path: modules/mod_mpm_event.so
+    mpm_conf_dir: /etc/httpd/conf.modules.d
+    mpm_conf_file: '{{ mpm_conf_dir }}/00-mpm.conf'
   tasks:
-  - name: Ensure the User directive is correctly defined in httpd.conf
+  - name: Ensure the User directive is correct in httpd.conf
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^\s*User\s+.*
+      regexp: ^\s*User\s+
       line: User {{ httpd_user }}
       state: present
       backup: true
     notify: Restart httpd
-  - name: Ensure the Group directive is correctly defined in httpd.conf
+  - name: Ensure the Group directive matches the User directive
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^\s*Group\s+.*
+      regexp: ^\s*Group\s+
       line: Group {{ httpd_user }}
       state: present
       backup: true
     notify: Restart httpd
-  - name: Enable and start the httpd service
+  - name: Ensure the MPM configuration directory exists
+    ansible.builtin.file:
+      path: '{{ mpm_conf_dir }}'
+      state: directory
+      mode: '0755'
+  - name: Comment out all MPM LoadModule lines other than the desired one
+    ansible.builtin.replace:
+      path: '{{ mpm_conf_file }}'
+      regexp: ^(?!\s*#)(\s*LoadModule\s+mpm_(?!{{ mpm_module_name | regex_escape()
+        }})[^_]+_module\s+.+)$
+      replace: '# \1'
+      backup: true
+    notify: Restart httpd
+  - name: Ensure the desired MPM LoadModule line is present and uncommented
+    ansible.builtin.lineinfile:
+      path: '{{ mpm_conf_file }}'
+      regexp: ^#?\s*LoadModule\s+{{ mpm_module_name }}\s+{{ mpm_module_path }}
+      line: LoadModule {{ mpm_module_name }} {{ mpm_module_path }}
+      state: present
+      create: true
+      backup: true
+    notify: Restart httpd
+  - name: Remove duplicate MPM LoadModule lines if any remain
+    ansible.builtin.command: 'awk ''!seen[$0]++'' "{{ mpm_conf_file }}" > "{{ mpm_conf_file
+      }}.tmp" && mv "{{ mpm_conf_file }}.tmp" "{{ mpm_conf_file }}"
+
+      '
+    args:
+      warn: false
+    changed_when: false
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: httpd
       state: started
       enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: httpd
       state: restarted
