@@ -1,39 +1,35 @@
-- name: Remediate Apache HTTP service failure on web.sandbox5146.opentlc.com
+- name: remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_package: httpd
-    httpd_service: httpd
+    httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_template: httpd.conf.j2
-    httpd_owner: root
-    httpd_group: root
-    httpd_mode: '0644'
+    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
+    httpd_test_command: /usr/sbin/httpd -t
   tasks:
-  - name: Ensure the Apache HTTP package is installed
-    ansible.builtin.yum:
-      name: '{{ httpd_package }}'
-      state: present
-  - name: Deploy a validated Apache configuration file
-    ansible.builtin.template:
-      src: '{{ httpd_conf_template }}'
-      dest: '{{ httpd_conf_path }}'
-      owner: '{{ httpd_owner }}'
-      group: '{{ httpd_group }}'
-      mode: '{{ httpd_mode }}'
-    notify: Restart Apache
-  - name: Verify Apache configuration syntax
-    ansible.builtin.command: /usr/sbin/httpd -t
-    register: httpd_config_test
+  - name: Ensure a backup of the current httpd configuration exists
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_path }}'
+      dest: '{{ httpd_conf_backup_path }}'
+      remote_src: true
+      owner: root
+      group: root
+      mode: '0644'
+      backup: false
+    register: httpd_conf_backup
     changed_when: false
+  - name: Validate httpd configuration syntax
+    ansible.builtin.command: '{{ httpd_test_command }}'
+    register: httpd_config_test
     failed_when: httpd_config_test.rc != 0
-  - name: Ensure the Apache service is enabled and running
+    changed_when: false
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       enabled: true
       state: started
   handlers:
-  - name: Restart Apache
+  - name: restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       state: restarted
