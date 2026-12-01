@@ -1,46 +1,55 @@
-- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
+- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_package: httpd
+    httpd_package_name: httpd
     httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_backup_path: /etc/httpd/conf/httpd.conf.bak
+    httpd_listen_port: 80
+    httpd_user: apache
+    httpd_group: apache
   tasks:
-  - name: Ensure required package is installed
-    ansible.builtin.yum:
-      name: '{{ httpd_package }}'
+  - name: Ensure the httpd package is installed
+    ansible.builtin.package:
+      name: '{{ httpd_package_name }}'
       state: present
+  - name: Ensure the httpd configuration file exists
+    ansible.builtin.file:
+      path: '{{ httpd_conf_path }}'
+      state: file
+      owner: '{{ httpd_user }}'
+      group: '{{ httpd_group }}'
+      mode: '0644'
+  - name: Ensure Listen directive uses the desired port
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^\s*Listen\s+
+      line: Listen {{ httpd_listen_port }}
+      state: present
+      backrefs: true
+      insertafter: '^#?Listen '
     notify: Restart httpd
-  - name: Check if backup of httpd.conf exists
-    ansible.builtin.stat:
-      path: '{{ httpd_backup_path }}'
-    register: backup_stat
-  - name: Create backup of current httpd.conf (if not already present)
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_path }}'
-      dest: '{{ httpd_backup_path }}'
-      remote_src: true
-      force: false
-    when: not backup_stat.stat.exists
-  - name: Validate httpd configuration syntax
-    ansible.builtin.command: /usr/sbin/httpd -t -f "{{ httpd_conf_path }}"
-    register: httpd_syntax
+  - name: Verify no other process is bound to the httpd listen port
+    ansible.builtin.command: ss -ltnp | grep ':{{ httpd_listen_port }} '
+    register: port_check
     changed_when: false
-    failed_when: httpd_syntax.rc != 0
-  - name: Restore last known good configuration if syntax test fails
-    ansible.builtin.copy:
-      src: '{{ httpd_backup_path }}'
-      dest: '{{ httpd_conf_path }}'
-      remote_src: true
-      force: true
-    when: httpd_syntax.rc != 0
-    notify: Restart httpd
+    failed_when: port_check.stdout != "" and httpd_service_name not in port_check.stdout
+    ignore_errors: true
+  - name: Fail if another process is occupying the httpd port
+    ansible.builtin.fail:
+      msg: Port {{ httpd_listen_port }} is already in use by another process. Resolve
+        the conflict before proceeding.
+    when: port_check.stdout != "" and httpd_service_name not in port_check.stdout
+  - name: Validate httpd configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t
+    register: config_test
+    changed_when: false
+    failed_when: config_test.rc != 0
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      enabled: true
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
