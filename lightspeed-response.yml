@@ -1,33 +1,47 @@
-- name: Remediate Apache httpd service failure
+- name: Remediate httpd.service failure on the affected host
   hosts: all
   become: true
-  gather_facts: true
   vars:
-    httpd_package: httpd
     httpd_service: httpd
-    httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_error_log_path: /var/log/httpd/error_log
-    httpd_config_test_cmd: /usr/sbin/httpd -t
-    httpd_server_name: '{{ inventory_hostname }}'
+    httpd_conf: /etc/httpd/conf/httpd.conf
+    httpd_port: 80
+    httpd_backup_dir: /etc/httpd/conf/backup
   tasks:
-  - name: Ensure the httpd package is installed
-    ansible.builtin.yum:
-      name: '{{ httpd_package }}'
-      state: present
-  - name: Ensure a valid ServerName is present in the configuration
+  - name: Ensure backup directory exists
+    ansible.builtin.file:
+      path: '{{ httpd_backup_dir }}'
+      state: directory
+      mode: '0755'
+  - name: Backup current httpd.conf (timestamped)
+    ansible.builtin.copy:
+      src: '{{ httpd_conf }}'
+      dest: '{{ httpd_backup_dir }}/httpd.conf.{{ ansible_date_time.iso8601_basic_short
+        }}'
+      remote_src: true
+      mode: preserve
+  - name: Ensure the correct Listen port is configured
     ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^#?ServerName\s+
-      line: ServerName {{ httpd_server_name }}
+      path: '{{ httpd_conf }}'
+      regexp: ^Listen\s+
+      line: Listen {{ httpd_port }}
       state: present
-      insertafter: ^#?Listen
     notify: Restart httpd
-  - name: Validate Apache configuration syntax
-    ansible.builtin.command: '{{ httpd_config_test_cmd }}'
-    register: httpd_config_test
+  - name: Verify that the configured port is not in use by another process
+    ansible.builtin.shell: ss -tlnp | grep -w ':{{ httpd_port }}'
+    register: port_check
     changed_when: false
-    failed_when: httpd_config_test.rc != 0
-  - name: Ensure the httpd service is enabled and started
+    ignore_errors: true
+  - name: Fail if port {{ httpd_port }} is already occupied
+    ansible.builtin.fail:
+      msg: Port {{ httpd_port }} is already in use by another service. Adjust httpd_port
+        variable or free the port.
+    when: port_check.rc == 0
+  - name: Validate httpd configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t
+    register: config_test
+    changed_when: false
+    failed_when: config_test.rc != 0
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service }}'
       enabled: true
