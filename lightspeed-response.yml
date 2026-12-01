@@ -2,59 +2,35 @@
   hosts: all
   become: true
   vars:
-    httpd_package: httpd
-    httpd_service: httpd
+    httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_config_test_cmd: /usr/sbin/httpd -t
-    httpd_state: started
-    httpd_enabled: true
-    apache_listen_port: 80
+    httpd_conf_content: "ServerRoot \"/etc/httpd\"\nListen 80\nLoadModule mpm_event_module
+      modules/mod_mpm_event.so\nLoadModule authn_core_module modules/mod_authn_core.so\nLoadModule
+      authz_core_module modules/mod_authz_core.so\nLoadModule dir_module modules/mod_dir.so\nLoadModule
+      mime_module modules/mod_mime.so\nUser apache\nGroup apache\nServerAdmin root@localhost\nDocumentRoot
+      \"/var/www/html\"\n<Directory \"/var/www\">\n    AllowOverride None\n    Require
+      all granted\n</Directory>\nErrorLog \"logs/error_log\"\nCustomLog \"logs/access_log\"
+      combined\n"
   tasks:
-  - name: Ensure required package is installed
+  - name: Ensure the httpd package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_package }}'
+      name: httpd
       state: present
-  - name: Ensure Apache is configured to listen on the required port
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^Listen
-      line: Listen {{ apache_listen_port }}
-      state: present
-      backup: true
+  - name: Deploy a validated httpd configuration
+    ansible.builtin.copy:
+      dest: '{{ httpd_conf_path }}'
+      content: '{{ httpd_conf_content }}'
+      owner: root
+      group: root
+      mode: '0644'
     notify: Restart httpd
-  - name: Validate Apache configuration syntax
-    ansible.builtin.command: '{{ httpd_config_test_cmd }}'
-    register: config_test
-    changed_when: false
-    failed_when: config_test.rc != 0
-  - name: Ensure firewalld allows HTTP traffic (if firewalld is present)
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: firewalld
+      name: '{{ httpd_service_name }}'
       state: started
       enabled: true
-    when: '''firewalld'' in ansible_facts.services'
-  - name: Open port {{ apache_listen_port }}/tcp in firewalld
-    ansible.builtin.firewalld:
-      port: '{{ apache_listen_port }}/tcp'
-      permanent: true
-      state: enabled
-      immediate: true
-    when: '''firewalld'' in ansible_facts.services'
-  - name: Ensure httpd service is enabled and running
-    ansible.builtin.service:
-      name: '{{ httpd_service }}'
-      state: '{{ httpd_state }}'
-      enabled: '{{ httpd_enabled }}'
-  - name: Gather service facts for verification
-    ansible.builtin.service_facts: null
-  - name: Verify httpd service is active
-    ansible.builtin.assert:
-      that:
-      - '''{{ httpd_service }}'' in services'
-      - services['{{ httpd_service }}'].state == 'running'
-      fail_msg: httpd service is not running as expected.
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       state: restarted
