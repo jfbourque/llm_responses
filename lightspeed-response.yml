@@ -1,30 +1,24 @@
-- name: Remediate httpd MPM configuration and ensure service health
+- name: Remediate Apache MPM configuration and ensure httpd service is running
   hosts: all
   become: true
   vars:
     mpm_conf_path: /etc/httpd/conf.modules.d/00-mpm.conf
-    desired_mpm: prefork
-    desired_mpm_load_line: LoadModule mpm_{{ desired_mpm }}_module modules/mod_mpm_{{
-      desired_mpm }}.so
+    undesired_mpms:
+    - mpm_worker_module
+    - mpm_event_module
   tasks:
-  - name: Remove any existing MPM LoadModule directives
-    ansible.builtin.lineinfile:
+  - name: Comment out undesired MPM LoadModule directives
+    ansible.builtin.replace:
       path: '{{ mpm_conf_path }}'
-      regexp: ^LoadModule mpm_.*_module
-      state: absent
+      regexp: ^\s*LoadModule\s+{{ item }}\s+modules/mod_{{ item }}\.so
+      replace: '# \0'
+    loop: '{{ undesired_mpms }}'
     notify: Restart httpd
-  - name: Ensure the desired MPM LoadModule directive is present
-    ansible.builtin.lineinfile:
-      path: '{{ mpm_conf_path }}'
-      line: '{{ desired_mpm_load_line }}'
-      insertafter: EOF
-      state: present
-    notify: Restart httpd
-  - name: Verify httpd service is enabled and started
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
-      state: started
       enabled: true
+      state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
