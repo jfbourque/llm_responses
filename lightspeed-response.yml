@@ -1,31 +1,33 @@
-- name: Remediate and ensure Apache httpd service is running
+- name: Remediate httpd.service failure on the problematic host
   hosts: all
   become: true
   vars:
-    httpd_service: httpd
     httpd_package: httpd
+    httpd_service: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
     httpd_conf_owner: root
-    httpd_conf_group: apache
+    httpd_conf_group: root
     httpd_conf_mode: '0644'
   tasks:
-  - name: Install httpd package
-    ansible.builtin.yum:
+  - name: Ensure the Apache package is installed
+    ansible.builtin.package:
       name: '{{ httpd_package }}'
       state: present
-  - name: Ensure httpd configuration file has correct ownership and permissions
+  - name: Ensure the main Apache configuration file exists with proper ownership and
+      permissions
     ansible.builtin.file:
       path: '{{ httpd_conf_path }}'
+      state: file
       owner: '{{ httpd_conf_owner }}'
       group: '{{ httpd_conf_group }}'
       mode: '{{ httpd_conf_mode }}'
-    notify: Restart httpd
   - name: Validate Apache configuration syntax
-    ansible.builtin.command: apachectl configtest
-    register: httpd_configtest
+    ansible.builtin.command: /usr/sbin/httpd -t
+    register: httpd_syntax_check
     changed_when: false
-    failed_when: httpd_configtest.rc != 0
-  - name: Ensure httpd service is enabled and started
+    failed_when: httpd_syntax_check.rc != 0
+    notify: Restart httpd
+  - name: Ensure the httpd service is enabled and running
     ansible.builtin.service:
       name: '{{ httpd_service }}'
       enabled: true
