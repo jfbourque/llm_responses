@@ -5,29 +5,50 @@
     httpd_service_name: httpd
     httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_template: httpd.conf.j2
-    httpd_state: started
-    httpd_enabled: true
+    httpd_conf_src: httpd.conf.j2
+    httpd_listen_ports:
+    - 80
+    - 443
   tasks:
-  - name: Ensure the httpd package is installed
+  - name: Ensure Apache package is installed
     ansible.builtin.yum:
       name: '{{ httpd_package_name }}'
       state: present
-  - name: Deploy a validated Apache configuration file
+  - name: Check for processes listening on Apache ports
+    ansible.builtin.command: ss -tlnp
+    register: ss_output
+    changed_when: false
+  - name: Fail if another process is using a required Apache port
+    ansible.builtin.fail:
+      msg: 'The following process(es) are listening on ports required by Apache: {{
+        conflict_list.stdout_lines | join(''\n'') }}'
+    vars:
+      conflict_list: '{{ ss_output.stdout_lines | select(''search'', '':(80|443)'')
+        | reject(''search'', ''{{ httpd_service_name }}'') }}'
+    when: conflict_list.stdout_lines | length > 0
+  - name: Deploy Apache configuration (if a custom template is provided)
     ansible.builtin.template:
-      src: '{{ httpd_conf_template }}'
+      src: '{{ httpd_conf_src }}'
       dest: '{{ httpd_conf_path }}'
       owner: root
       group: root
       mode: '0644'
-    notify: Restart httpd
-  - name: Ensure the httpd service is enabled and running
+    notify: Restart Apache
+    when: httpd_conf_src is defined
+  - name: Verify Apache configuration syntax
+    ansible.builtin.command: apachectl configtest
+    register: configtest_result
+    changed_when: false
+    failed_when: configtest_result.rc != 0
+    vars:
+      config_error_msg: '{{ configtest_result.stderr }}'
+  - name: Ensure Apache service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      state: '{{ httpd_state }}'
-      enabled: '{{ httpd_enabled }}'
+      state: started
+      enabled: true
   handlers:
-  - name: Restart httpd
+  - name: Restart Apache
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
