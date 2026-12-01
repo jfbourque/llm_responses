@@ -1,39 +1,56 @@
-- name: Remediate httpd.service failure on the problematic host
+- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_package: httpd
-    httpd_service: httpd
+    httpd_service_name: httpd
+    httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_owner: root
-    httpd_conf_group: root
-    httpd_conf_mode: '0644'
+    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
+    httpd_required_directives:
+    - regexp: ^#?ServerName\s+
+      line: ServerName localhost
+    - regexp: ^#?Listen\s+
+      line: Listen 80
   tasks:
-  - name: Ensure the Apache package is installed
-    ansible.builtin.package:
-      name: '{{ httpd_package }}'
+  - name: Ensure {{ httpd_package_name }} package is installed
+    ansible.builtin.yum:
+      name: '{{ httpd_package_name }}'
       state: present
-  - name: Ensure the main Apache configuration file exists with proper ownership and
-      permissions
-    ansible.builtin.file:
+  - name: Create a backup of the original httpd configuration if not already present
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_path }}'
+      dest: '{{ httpd_conf_backup_path }}'
+      remote_src: true
+      force: false
+      owner: root
+      group: root
+      mode: '0644'
+  - name: Apply required configuration directives
+    ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      state: file
-      owner: '{{ httpd_conf_owner }}'
-      group: '{{ httpd_conf_group }}'
-      mode: '{{ httpd_conf_mode }}'
-  - name: Validate Apache configuration syntax
+      regexp: '{{ item.regexp }}'
+      line: '{{ item.line }}'
+      state: present
+      backup: false
+      owner: root
+      group: root
+      mode: '0644'
+    loop: '{{ httpd_required_directives }}'
+    notify: Restart {{ httpd_service_name }}
+  - name: Verify httpd configuration syntax
     ansible.builtin.command: /usr/sbin/httpd -t
-    register: httpd_syntax_check
+    register: httpd_configtest
     changed_when: false
-    failed_when: httpd_syntax_check.rc != 0
-    notify: Restart httpd
-  - name: Ensure the httpd service is enabled and running
+    failed_when: httpd_configtest.rc != 0
+    args:
+      warn: false
+  - name: Ensure {{ httpd_service_name }} service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
-      enabled: true
+      name: '{{ httpd_service_name }}'
       state: started
+      enabled: true
   handlers:
-  - name: Restart httpd
+  - name: Restart {{ httpd_service_name }}
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       state: restarted
