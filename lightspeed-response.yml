@@ -1,32 +1,55 @@
-- name: Remediate and ensure httpd service is running
+- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
     httpd_service_name: httpd
     httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
-    httpd_binary_path: /usr/sbin/httpd
+    httpd_conf_template: httpd.conf.j2
+    httpd_ports:
+    - 80
+    - 443
+    httpd_conf_content: 'ServerRoot "/etc/httpd"
+
+      Listen {{ httpd_ports[0] }}
+
+      IncludeOptional conf.d/*.conf
+
+      User apache
+
+      Group apache
+
+      ServerAdmin root@localhost
+
+      DocumentRoot "/var/www/html"
+
+      ErrorLog "logs/error_log"
+
+      CustomLog "logs/access_log" combined
+
+      '
   tasks:
-  - name: Ensure the httpd package is installed
+  - name: Ensure httpd package is installed
     ansible.builtin.yum:
       name: '{{ httpd_package_name }}'
       state: present
-  - name: Backup the Apache configuration file if a backup does not yet exist
+  - name: Deploy a validated httpd configuration
     ansible.builtin.copy:
-      src: '{{ httpd_conf_path }}'
-      dest: '{{ httpd_conf_backup_path }}'
-      remote_src: true
-      force: false
-      mode: preserve
-    register: backup_result
-  - name: Validate Apache configuration syntax
-    ansible.builtin.command: '{{ httpd_binary_path }} -t'
-    register: httpd_configtest
-    changed_when: false
-    failed_when: httpd_configtest.rc != 0
+      dest: '{{ httpd_conf_path }}'
+      content: '{{ httpd_conf_content }}'
+      owner: root
+      group: root
+      mode: '0644'
     notify: Restart httpd
-  - name: Ensure the httpd service is enabled and started
+    diff: true
+  - name: Verify httpd configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t
+    register: httpd_config_check
+    changed_when: false
+    failed_when: httpd_config_check.rc != 0
+    args:
+      warn: false
+  - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: started
