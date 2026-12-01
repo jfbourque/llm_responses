@@ -1,33 +1,41 @@
-- name: Remediate Apache MPM configuration and ensure service is running
+- name: Remediate Apache MPM configuration issue
   hosts: all
   become: true
   vars:
-    mpm_conf_path: /etc/httpd/conf.modules.d/00-mpm.conf
+    httpd_service_name: httpd
+    mpm_conf_dir: /etc/httpd/conf.modules.d
     desired_mpm: event
-    mpm_modules:
-    - name: prefork
-      file: mod_prefork.so
-    - name: worker
-      file: mod_worker.so
-    - name: event
-      file: mod_event.so
   tasks:
-  - name: Ensure only the desired MPM module is loaded
-    ansible.builtin.lineinfile:
-      path: '{{ mpm_conf_path }}'
-      regexp: ^#?LoadModule mpm_{{ item.name }}_module
-      line: '{{ '''' if item.name == desired_mpm else ''#'' }}LoadModule mpm_{{ item.name
-        }}_module modules/{{ item.file }}'
-      state: present
-    loop: '{{ mpm_modules }}'
-    notify: Restart httpd
-  - name: Ensure httpd service is enabled and started
+  - name: Find MPM configuration files
+    ansible.builtin.find:
+      paths: '{{ mpm_conf_dir }}'
+      patterns: mpm_*.conf
+      file_type: file
+    register: mpm_conf_files
+  - name: Ensure only the desired MPM is loaded
+    block:
+    - name: Comment out MPM LoadModule lines in non‑desired files
+      ansible.builtin.replace:
+        path: '{{ item.path }}'
+        regexp: ^(\s*LoadModule\s+mpm_(?!{{ desired_mpm }}).*_module\s+.*)
+        replace: '# \1'
+      when: '''{{ desired_mpm }}'' not in item.path'
+      notify: Restart {{ httpd_service_name }}
+    - name: Ensure desired MPM LoadModule line is uncommented
+      ansible.builtin.replace:
+        path: '{{ item.path }}'
+        regexp: ^#\s*(LoadModule\s+mpm_{{ desired_mpm }}_module\s+.*)
+        replace: \1
+      when: '''{{ desired_mpm }}'' in item.path'
+      notify: Restart {{ httpd_service_name }}
+    loop: '{{ mpm_conf_files.files }}'
+  - name: Ensure {{ httpd_service_name }} service is enabled and running
     ansible.builtin.service:
-      name: httpd
+      name: '{{ httpd_service_name }}'
       state: started
       enabled: true
   handlers:
-  - name: Restart httpd
+  - name: Restart {{ httpd_service_name }}
     ansible.builtin.service:
-      name: httpd
+      name: '{{ httpd_service_name }}'
       state: restarted
