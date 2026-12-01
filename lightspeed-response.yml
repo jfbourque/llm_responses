@@ -2,60 +2,45 @@
   hosts: all
   become: true
   vars:
-    httpd_service_name: httpd
-    httpd_package_name: httpd
-    httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_template: httpd.conf.j2
-    httpd_ports:
-    - 80
-    - 443
-    httpd_conf_content: 'ServerRoot "/etc/httpd"
-
-      Listen {{ httpd_ports[0] }}
-
-      IncludeOptional conf.d/*.conf
-
-      User apache
-
-      Group apache
-
-      ServerAdmin root@localhost
-
-      DocumentRoot "/var/www/html"
-
-      ErrorLog "logs/error_log"
-
-      CustomLog "logs/access_log" combined
-
-      '
+    apache_service_name: httpd
+    apache_package_name: httpd
+    apache_conf_dir: /etc/httpd/conf
+    apache_main_conf: httpd.conf
+    apache_conf_path: '{{ apache_conf_dir }}/{{ apache_main_conf }}'
+    apache_conf_template: httpd.conf.j2
+    httpd_test_command: /usr/sbin/httpd -t
   tasks:
-  - name: Ensure httpd package is installed
-    ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
+  - name: Ensure Apache package is installed
+    ansible.builtin.package:
+      name: '{{ apache_package_name }}'
       state: present
-  - name: Deploy a validated httpd configuration
-    ansible.builtin.copy:
-      dest: '{{ httpd_conf_path }}'
-      content: '{{ httpd_conf_content }}'
+  - name: Ensure Apache configuration directory exists
+    ansible.builtin.file:
+      path: '{{ apache_conf_dir }}'
+      state: directory
+      owner: root
+      group: root
+      mode: '0755'
+  - name: Deploy Apache main configuration from template
+    ansible.builtin.template:
+      src: '{{ apache_conf_template }}'
+      dest: '{{ apache_conf_path }}'
       owner: root
       group: root
       mode: '0644'
-    notify: Restart httpd
-    diff: true
-  - name: Verify httpd configuration syntax
-    ansible.builtin.command: /usr/sbin/httpd -t
-    register: httpd_config_check
+    notify: Restart Apache
+  - name: Validate Apache configuration syntax
+    ansible.builtin.command: '{{ httpd_test_command }}'
+    register: apache_config_test
     changed_when: false
-    failed_when: httpd_config_check.rc != 0
-    args:
-      warn: false
-  - name: Ensure httpd service is enabled and started
+    failed_when: apache_config_test.rc != 0
+  - name: Ensure Apache service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      state: started
+      name: '{{ apache_service_name }}'
       enabled: true
+      state: started
   handlers:
-  - name: Restart httpd
+  - name: Restart Apache
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ apache_service_name }}'
       state: restarted
