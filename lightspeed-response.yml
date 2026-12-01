@@ -1,67 +1,37 @@
-- name: Remediate Apache httpd service failure on the affected host
+- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
     httpd_package_name: httpd
     httpd_service_name: httpd
-    httpd_config_path: /etc/httpd/conf/httpd.conf
-    httpd_port: 80
-    systemd_override_dir: /etc/systemd/system/{{ httpd_service_name }}.service.d
-    systemd_override_file: '{{ systemd_override_dir }}/override.conf'
-    systemd_restart_sec: 10s
+    httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_conf_template: httpd.conf.j2
+    httpd_test_cmd: /usr/sbin/httpd -t
   tasks:
-  - name: Ensure the httpd package is installed
+  - name: Ensure the Apache package is installed
     ansible.builtin.yum:
       name: '{{ httpd_package_name }}'
       state: present
-  - name: Verify Apache configuration syntax
-    ansible.builtin.command: '{{ httpd_service_name }} -t'
+  - name: Deploy the Apache configuration file
+    ansible.builtin.template:
+      src: '{{ httpd_conf_template }}'
+      dest: '{{ httpd_conf_path }}'
+      owner: root
+      group: root
+      mode: '0644'
+    notify: Restart httpd
+  - name: Validate Apache configuration syntax
+    ansible.builtin.command: '{{ httpd_test_cmd }}'
     register: httpd_config_test
     changed_when: false
     failed_when: httpd_config_test.rc != 0
-    args:
-      warn: false
-  - name: Ensure the required HTTP port is not bound by another process
-    ansible.builtin.command: 'ss -tlnp | awk ''/:{{ httpd_port }}[[:space:]]/ && $NF
-      !~ /{{ httpd_service_name }}/ {print $NF}''
-
-      '
-    register: port_check
-    changed_when: false
-    failed_when: port_check.stdout != ""
-    args:
-      warn: false
-  - name: Create systemd drop‑in directory for httpd overrides
-    ansible.builtin.file:
-      path: '{{ systemd_override_dir }}'
-      state: directory
-      mode: '0755'
-  - name: Deploy systemd override to increase RestartSec
-    ansible.builtin.copy:
-      dest: '{{ systemd_override_file }}'
-      content: '[Service]
-
-        Restart=on-failure
-
-        RestartSec={{ systemd_restart_sec }}
-
-        '
-      mode: '0644'
-    notify:
-    - Reload systemd daemon
-    - Restart httpd
   - name: Ensure httpd service is enabled and started
-    ansible.builtin.systemd:
+    ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       enabled: true
       state: started
   handlers:
-  - name: Reload systemd daemon
-    ansible.builtin.command: systemctl daemon-reload
-    become: true
-    listen: Reload systemd daemon
   - name: Restart httpd
-    ansible.builtin.systemd:
+    ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
-    listen: Restart httpd
