@@ -1,38 +1,44 @@
-- name: Remediate httpd.service failure on the affected host
+- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_package: httpd
     httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_user: apache
-    httpd_group: apache
-    httpd_conf_mode: '0644'
+    httpd_conf_template: httpd.conf.j2
+    httpd_expected_ports:
+    - 80
+    - 443
   tasks:
   - name: Ensure the httpd package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_package }}'
+      name: httpd
       state: present
-  - name: Ensure the main httpd configuration file has correct ownership and permissions
-    ansible.builtin.file:
-      path: '{{ httpd_conf_path }}'
-      owner: '{{ httpd_user }}'
-      group: '{{ httpd_group }}'
-      mode: '{{ httpd_conf_mode }}'
+  - name: Deploy the Apache configuration file
+    ansible.builtin.template:
+      src: '{{ httpd_conf_template }}'
+      dest: '{{ httpd_conf_path }}'
+      owner: root
+      group: root
+      mode: '0644'
     notify: Restart httpd
-  - name: Ensure httpd service is enabled and started
+  - name: Verify Apache configuration syntax
+    ansible.builtin.command: httpd -t
+    register: httpd_config_test
+    changed_when: false
+    failed_when: httpd_config_test.rc != 0
+  - name: Ensure required ports are not in use
+    ansible.builtin.command: ss -tlnp
+    register: ss_output
+    changed_when: false
+    failed_when: 'httpd_expected_ports | select(''search'', ss_output.stdout) | list
+      | length > 0
+
+      '
+  - name: Enable and start the httpd service
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      enabled: true
       state: started
-  - name: Gather service facts for verification
-    ansible.builtin.service_facts: null
-  - name: Verify that httpd service is running
-    ansible.builtin.assert:
-      that:
-      - '''{{ httpd_service_name }}'' in services'
-      - services['{{ httpd_service_name }}'].state == 'running'
-      fail_msg: httpd service is not running after remediation.
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
