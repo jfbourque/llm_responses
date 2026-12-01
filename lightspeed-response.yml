@@ -1,48 +1,32 @@
-- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
+- name: Remediate Apache httpd service failure
   hosts: all
   become: true
   vars:
+    httpd_package_name: httpd
     httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
+    httpd_listen_port: 80
+    httpd_listen_directive: Listen {{ httpd_listen_port }}
   tasks:
-  - name: Ensure httpd package is installed
+  - name: Ensure the httpd package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_service_name }}'
+      name: '{{ httpd_package_name }}'
       state: present
-  - name: Check if configuration backup exists
-    ansible.builtin.stat:
-      path: '{{ httpd_conf_backup_path }}'
-    register: backup_stat
-  - name: Create backup of the current httpd configuration if missing
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_path }}'
-      dest: '{{ httpd_conf_backup_path }}'
-      remote_src: true
-      mode: '0644'
-    when: not backup_stat.stat.exists
-  - name: Validate httpd configuration syntax
-    ansible.builtin.command: /usr/sbin/httpd -t
-    args:
-      warn: false
-    register: httpd_config_test
-    changed_when: false
-    ignore_errors: true
-  - name: Restore backup configuration when validation fails
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_backup_path }}'
-      dest: '{{ httpd_conf_path }}'
-      remote_src: true
-      mode: '0644'
-    when: httpd_config_test.rc != 0
-    notify: Restart httpd service
+  - name: Ensure the Listen directive is present and correct
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^Listen\s+
+      line: '{{ httpd_listen_directive }}'
+      state: present
+      backup: true
+    notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      state: started
       enabled: true
+      state: started
   handlers:
-  - name: Restart httpd service
+  - name: Restart httpd
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
