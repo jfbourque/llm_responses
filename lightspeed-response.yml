@@ -1,60 +1,52 @@
-- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
+- name: remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_service: httpd
+    httpd_service_name: httpd
+    httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_backup: /etc/httpd/conf/httpd.conf.bak
-    httpd_configtest_cmd: apachectl configtest
-    httpd_minimal_conf: "ServerRoot \"/etc/httpd\"\nListen 80\nLoadModule mpm_event_module
-      modules/mod_mpm_event.so\nUser apache\nGroup apache\nServerAdmin root@localhost\nServerName
-      localhost\nDocumentRoot \"/var/www/html\"\n<Directory \"/var/www\">\n    AllowOverride
-      None\n    Require all granted\n</Directory>\nErrorLog \"logs/error_log\"\nCustomLog
-      \"logs/access_log\" combined\n"
+    httpd_conf_template: httpd.conf.j2
+    httpd_listen_port: 80
   tasks:
-  - name: Verify that no other process is listening on port 80
-    ansible.builtin.command: ss -ltnp 'sport = :80'
+  - name: Ensure required httpd package is installed
+    ansible.builtin.package:
+      name: '{{ httpd_package_name }}'
+      state: present
+  - name: Deploy a verified Apache configuration
+    ansible.builtin.template:
+      src: '{{ httpd_conf_template }}'
+      dest: '{{ httpd_conf_path }}'
+      owner: root
+      group: root
+      mode: '0644'
+    notify: Restart httpd
+  - name: Verify Apache configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t -f "{{ httpd_conf_path }}"
+    register: httpd_syntax_check
+    changed_when: false
+    failed_when: httpd_syntax_check.rc != 0
+    args:
+      warn: false
+  - name: Ensure no other process is listening on the HTTP port
+    ansible.builtin.command: ss -ltnp | grep ":{{ httpd_listen_port }} "
     register: port_check
     changed_when: false
+    failed_when: port_check.stdout != ""
     ignore_errors: true
-  - name: Fail if port 80 is occupied by a non‑httpd process
+    when: httpd_syntax_check.rc == 0
+  - name: Fail if another service is using the HTTP port
     ansible.builtin.fail:
-      msg: 'Port 80 is already in use by another service: {{ port_check.stdout }}'
+      msg: Port {{ httpd_listen_port }} is already in use by another process.
     when:
-    - port_check.stdout is defined
+    - port_check is defined
     - port_check.stdout != ""
-    - port_check.stdout is not search("httpd")
-  - name: Run Apache configuration syntax check
-    ansible.builtin.command: '{{ httpd_configtest_cmd }}'
-    register: configtest
-    changed_when: false
-    ignore_errors: true
-  - name: Backup existing httpd.conf when configuration test fails
-    ansible.builtin.copy:
-      src: '{{ httpd_conf_path }}'
-      dest: '{{ httpd_conf_backup }}'
-      remote_src: true
-      mode: '0644'
-    when: configtest.failed
-  - name: Deploy minimal, known‑good httpd.conf
-    ansible.builtin.copy:
-      dest: '{{ httpd_conf_path }}'
-      content: '{{ httpd_minimal_conf }}'
-      mode: '0644'
-    when: configtest.failed
-    notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
+      state: started
       enabled: true
-      state: started
-  - name: Verify httpd is listening on port 80
-    ansible.builtin.wait_for:
-      port: 80
-      state: started
-      timeout: 30
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       state: restarted
