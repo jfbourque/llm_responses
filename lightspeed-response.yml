@@ -1,49 +1,45 @@
-- name: Remediate httpd MPM configuration issue
+- name: Remediate Apache MPM configuration and ensure service is running
   hosts: all
   become: true
   vars:
-    httpd_conf_dir: /etc/httpd/conf.modules.d
-    httpd_service_name: httpd
-    preferred_mpm: prefork
-    mpm_modules:
-    - name: prefork
-      module_file: mod_mpm_prefork.so
-    - name: worker
-      module_file: mod_mpm_worker.so
-    - name: event
-      module_file: mod_mpm_event.so
-    - name: itk
-      module_file: mod_mpm_itk.so
+    httpd_conf_modules_dir: /etc/httpd/conf.modules.d
+    desired_mpm: event
+    mpm_files_pattern: mpm_*.conf
   tasks:
-  - name: Ensure the preferred MPM is loaded (uncommented)
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_dir }}/{{ item.name }}.conf'
-      regexp: ^#?\s*LoadModule\s+mpm_{{ item.name }}_module\s+modules/{{ item.module_file
-        }}
-      line: LoadModule mpm_{{ item.name }}_module modules/{{ item.module_file }}
-      state: present
-      backrefs: true
-    when: item.name == preferred_mpm
-    loop: '{{ mpm_modules }}'
+  - name: Locate all MPM configuration files
+    ansible.builtin.find:
+      paths: '{{ httpd_conf_modules_dir }}'
+      patterns: '{{ mpm_files_pattern }}'
+      file_type: file
+    register: mpm_conf_files
+  - name: Comment out LoadModule lines for non‑desired MPMs
+    ansible.builtin.replace:
+      path: '{{ item.path }}'
+      regexp: ^(\\s*)LoadModule\\s+mpm_(?!{{ desired_mpm }})(\\w+)_module\\s+.*$
+      replace: '# \\1LoadModule mpm_\\2_module {{ item.path | basename }}'
+    loop: '{{ mpm_conf_files.files }}'
+    when: item.path is defined
     notify: Restart httpd
-  - name: Ensure all other MPMs are disabled (commented)
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_dir }}/{{ item.name }}.conf'
-      regexp: ^#?\s*LoadModule\s+mpm_{{ item.name }}_module\s+modules/{{ item.module_file
-        }}
-      line: '#LoadModule mpm_{{ item.name }}_module modules/{{ item.module_file }}'
-      state: present
-      backrefs: false
-    when: item.name != preferred_mpm
-    loop: '{{ mpm_modules }}'
+  - name: Ensure the desired MPM LoadModule line is uncommented
+    ansible.builtin.replace:
+      path: '{{ item.path }}'
+      regexp: ^#\\s*(LoadModule\\s+mpm_{{ desired_mpm }}_module\\s+.*)$
+      replace: \\1
+    loop: '{{ mpm_conf_files.files }}'
+    when: item.path is defined
     notify: Restart httpd
+  - name: Verify Apache configuration syntax
+    ansible.builtin.command: /usr/sbin/httpd -t
+    register: httpd_test
+    changed_when: false
+    failed_when: httpd_test.rc != 0
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      enabled: true
+      name: httpd
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: httpd
       state: restarted
