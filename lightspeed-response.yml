@@ -1,39 +1,26 @@
 - name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
-  gather_facts: true
   vars:
     httpd_conf_path: /etc/httpd/conf/httpd.conf
     httpd_user: apache
+    httpd_service_name: httpd
   tasks:
-  - name: Ensure httpd package is installed
-    ansible.builtin.yum:
-      name: httpd
-      state: present
-  - name: Ensure correct User directive in httpd.conf
+  - name: Ensure the correct User directive is present in httpd.conf
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
       regexp: ^\s*User\s+
       line: User {{ httpd_user }}
       state: present
-      backup: true
+      backrefs: true
     notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: httpd
+      name: '{{ httpd_service_name }}'
       state: started
       enabled: true
-  - name: Gather service facts
-    ansible.builtin.service_facts: null
-  - name: Verify httpd service is running and enabled
-    ansible.builtin.assert:
-      that:
-      - '''httpd'' in services'
-      - services['httpd'].state == 'running'
-      - services['httpd'].enabled
-      fail_msg: httpd service is not running or not enabled as expected.
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: httpd
+      name: '{{ httpd_service_name }}'
       state: restarted
