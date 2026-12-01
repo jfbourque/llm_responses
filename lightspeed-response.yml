@@ -1,39 +1,46 @@
-- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
+- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_package: httpd
-    httpd_service: httpd
+    httpd_service_name: httpd
+    httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_listen_port: 80
-    firewalld_service_name: http
+    httpd_conf_content: "ServerRoot \"/etc/httpd\"\nListen 80\nLoadModule mpm_event_module
+      modules/mod_mpm_event.so\nLoadModule dir_module modules/mod_dir.so\nLoadModule
+      log_config_module modules/mod_log_config.so\nLoadModule mime_module modules/mod_mime.so\nLoadModule
+      rewrite_module modules/mod_rewrite.so\n\nUser apache\nGroup apache\n\nServerAdmin
+      root@localhost\nDocumentRoot \"/var/www/html\"\n\n<Directory \"/var/www\">\n
+      \   AllowOverride None\n    Require all granted\n</Directory>\n\nErrorLog \"logs/error_log\"\nCustomLog
+      \"logs/access_log\" combined\n"
   tasks:
-  - name: Install the Apache HTTP Server package
+  - name: Ensure Apache package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_package }}'
+      name: '{{ httpd_package_name }}'
       state: present
-  - name: Ensure the Listen directive is set to the desired port
-    ansible.builtin.lineinfile:
-      path: '{{ httpd_conf_path }}'
-      regexp: ^Listen\s+
-      line: Listen {{ httpd_listen_port }}
-      state: present
-      insertafter: ^#?Listen
+  - name: Deploy Apache configuration (idempotent)
+    ansible.builtin.copy:
+      dest: '{{ httpd_conf_path }}'
+      content: '{{ httpd_conf_content }}'
+      owner: root
+      group: root
+      mode: '0644'
     notify: Restart httpd
-  - name: Open HTTP port in firewalld (if firewalld is active)
-    ansible.builtin.firewalld:
-      service: '{{ firewalld_service_name }}'
-      permanent: true
-      state: enabled
-      immediate: true
-    when: ansible_facts.services['firewalld.service'] is defined
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       enabled: true
       state: started
+  - name: Gather service facts for verification
+    ansible.builtin.service_facts: null
+  - name: Verify httpd service is running and enabled
+    ansible.builtin.assert:
+      that:
+      - '''{{ httpd_service_name }}'' in services'
+      - services[httpd_service_name].state == 'running'
+      - services[httpd_service_name].enabled
+      fail_msg: httpd service is not running or not enabled as expected.
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
-      name: '{{ httpd_service }}'
+      name: '{{ httpd_service_name }}'
       state: restarted
