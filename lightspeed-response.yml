@@ -1,50 +1,59 @@
-- name: remediate httpd.service failure on web.sandbox5146.opentlc.com
+- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
     httpd_service_name: httpd
     httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_conf_includes:
+    - /etc/httpd/conf.d
+    - /etc/httpd/conf.modules.d
     httpd_conf_template: httpd.conf.j2
-    httpd_listen_port: 80
+    httpd_ports:
+    - 80
+    - 443
   tasks:
-  - name: Ensure required httpd package is installed
+  - name: Ensure Apache package is installed
     ansible.builtin.package:
       name: '{{ httpd_package_name }}'
       state: present
-  - name: Deploy a verified Apache configuration
+  - name: Deploy a validated httpd configuration file
     ansible.builtin.template:
       src: '{{ httpd_conf_template }}'
       dest: '{{ httpd_conf_path }}'
       owner: root
       group: root
       mode: '0644'
+      backup: true
     notify: Restart httpd
-  - name: Verify Apache configuration syntax
-    ansible.builtin.command: /usr/sbin/httpd -t -f "{{ httpd_conf_path }}"
-    register: httpd_syntax_check
+  - name: Verify httpd configuration syntax
+    ansible.builtin.command: '{{ httpd_service_name }} -t
+
+      '
+    register: httpd_config_test
     changed_when: false
-    failed_when: httpd_syntax_check.rc != 0
+    failed_when: httpd_config_test.rc != 0
     args:
       warn: false
-  - name: Ensure no other process is listening on the HTTP port
-    ansible.builtin.command: ss -ltnp | grep ":{{ httpd_listen_port }} "
-    register: port_check
-    changed_when: false
-    failed_when: port_check.stdout != ""
-    ignore_errors: true
-    when: httpd_syntax_check.rc == 0
-  - name: Fail if another service is using the HTTP port
-    ansible.builtin.fail:
-      msg: Port {{ httpd_listen_port }} is already in use by another process.
-    when:
-    - port_check is defined
-    - port_check.stdout != ""
+  - name: Ensure required ports are allowed in firewalld (if firewalld is present)
+    ansible.builtin.service_facts: null
+    register: svc_facts
+  - name: Open HTTP and HTTPS ports in firewalld
+    ansible.builtin.firewalld:
+      service: '{{ item }}'
+      permanent: true
+      state: enabled
+      immediate: true
+    loop:
+    - http
+    - https
+    when: '''firewalld'' in svc_facts.services and svc_facts.services[''firewalld''].state
+      == ''running'''
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      state: started
       enabled: true
+      state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
