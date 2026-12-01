@@ -1,54 +1,51 @@
-- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
+- name: Remediate httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
+    httpd_package: httpd
     httpd_service_name: httpd
-    httpd_package_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_src: httpd.conf.j2
-    httpd_listen_ports:
-    - 80
-    - 443
+    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.backup
+    httpd_conf_template: httpd.conf.j2
+    httpd_service_state: started
+    httpd_service_enabled: true
   tasks:
-  - name: Ensure Apache package is installed
-    ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
+  - name: Ensure the httpd package is installed
+    ansible.builtin.package:
+      name: '{{ httpd_package }}'
       state: present
-  - name: Check for processes listening on Apache ports
-    ansible.builtin.command: ss -tlnp
-    register: ss_output
-    changed_when: false
-  - name: Fail if another process is using a required Apache port
-    ansible.builtin.fail:
-      msg: 'The following process(es) are listening on ports required by Apache: {{
-        conflict_list.stdout_lines | join(''\n'') }}'
+  - name: Create a backup of the current httpd configuration (if it exists)
+    ansible.builtin.copy:
+      src: '{{ httpd_conf_path }}'
+      dest: '{{ httpd_conf_backup_path }}'
+      remote_src: true
+      backup: false
+      force: false
+    when: ansible.builtin.stat.path is defined
     vars:
-      conflict_list: '{{ ss_output.stdout_lines | select(''search'', '':(80|443)'')
-        | reject(''search'', ''{{ httpd_service_name }}'') }}'
-    when: conflict_list.stdout_lines | length > 0
-  - name: Deploy Apache configuration (if a custom template is provided)
+      ansible.builtin.stat:
+        path: '{{ httpd_conf_path }}'
+  - name: Deploy the corrected httpd configuration
     ansible.builtin.template:
-      src: '{{ httpd_conf_src }}'
+      src: '{{ httpd_conf_template }}'
       dest: '{{ httpd_conf_path }}'
       owner: root
       group: root
       mode: '0644'
-    notify: Restart Apache
-    when: httpd_conf_src is defined
-  - name: Verify Apache configuration syntax
-    ansible.builtin.command: apachectl configtest
-    register: configtest_result
+    notify: Restart httpd
+  - name: Verify Apache configuration syntax after deployment
+    ansible.builtin.command: /usr/sbin/httpd -t
+    register: httpd_syntax_check
     changed_when: false
-    failed_when: configtest_result.rc != 0
-    vars:
-      config_error_msg: '{{ configtest_result.stderr }}'
-  - name: Ensure Apache service is enabled and started
+    failed_when: httpd_syntax_check.rc != 0
+    notify: Restart httpd
+  - name: Ensure httpd service is enabled and running
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
-      state: started
-      enabled: true
+      state: '{{ httpd_service_state }}'
+      enabled: '{{ httpd_service_enabled }}'
   handlers:
-  - name: Restart Apache
+  - name: Restart httpd
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
