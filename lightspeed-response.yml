@@ -2,43 +2,28 @@
   hosts: all
   become: true
   vars:
-    apache_conf_dir: /etc/httpd/conf.modules.d
-    mpm_conf_file: '{{ apache_conf_dir }}/00-mpm.conf'
-    desired_mpm: mpm_event_module
-    mpm_load_line: LoadModule {{ desired_mpm }} modules/mod_{{ desired_mpm.split('_')[1]
-      }}.so
-    all_mpms:
-    - mpm_event_module
-    - mpm_prefork_module
-    - mpm_worker_module
+    mpm_modules_file: /etc/httpd/conf.modules.d/00-mpm.conf
+    desired_mpm: event
+    mpm_list:
+    - prefork
+    - worker
+    - event
   tasks:
-  - name: Ensure the MPM configuration file exists
-    ansible.builtin.file:
-      path: '{{ mpm_conf_file }}'
-      state: touch
-      owner: root
-      group: root
-      mode: '0644'
-  - name: Ensure only the desired MPM is loaded (uncomment or add)
+  - name: Ensure only the desired MPM is enabled
     ansible.builtin.lineinfile:
-      path: '{{ mpm_conf_file }}'
-      regexp: ^\s*#?\s*LoadModule\s+{{ desired_mpm }}\s+.*$
-      line: '{{ mpm_load_line }}'
+      path: '{{ mpm_modules_file }}'
+      regexp: ^#?\s*LoadModule mpm_{{ item }}_module\s+modules/mod_mpm_{{ item }}\.so
+      line: "{{ (item == desired_mpm) |\n   ternary('LoadModule mpm_' + item + '_module
+        modules/mod_mpm_' + item + '.so',\n           '# LoadModule mpm_' + item +
+        '_module modules/mod_mpm_' + item + '.so') }}"
       state: present
-      insertafter: EOF
-      notify: Restart httpd
-  - name: Comment out any non‑desired MPM LoadModule directives
-    ansible.builtin.replace:
-      path: '{{ mpm_conf_file }}'
-      regexp: ^(\s*)LoadModule\s+{{ item }}\s+(.*)$
-      replace: '#\1LoadModule {{ item }} \2'
-    loop: '{{ all_mpms | difference([desired_mpm]) }}'
+    loop: '{{ mpm_list }}'
     notify: Restart httpd
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
-      enabled: true
       state: started
+      enabled: true
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
