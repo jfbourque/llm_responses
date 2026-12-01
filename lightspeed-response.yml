@@ -1,26 +1,36 @@
-- name: Remediate Apache httpd service failure
+- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
     httpd_conf_path: /etc/httpd/conf/httpd.conf
     httpd_user: apache
-    httpd_service_name: httpd
+    service_name: httpd
   tasks:
-  - name: Ensure correct User directive in httpd configuration
+  - name: Ensure the User directive is present and correctly set
     ansible.builtin.lineinfile:
       path: '{{ httpd_conf_path }}'
-      regexp: ^\s*User\s+
+      regexp: ^\\s*User\\b
       line: User {{ httpd_user }}
+      insertafter: ^#?ServerRoot
       state: present
       backup: true
-    notify: Restart httpd
+    notify: Restart httpd service
+  - name: Ensure the Group directive is present and correctly set
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^\\s*Group\\b
+      line: Group {{ httpd_user }}
+      insertafter: ^User
+      state: present
+      backup: true
+    notify: Restart httpd service
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      enabled: true
+      name: '{{ service_name }}'
       state: started
+      enabled: true
   handlers:
-  - name: Restart httpd
+  - name: Restart httpd service
     ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
+      name: '{{ service_name }}'
       state: restarted
