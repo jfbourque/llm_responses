@@ -5,51 +5,74 @@
     httpd_package: httpd
     httpd_service_name: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.bak
-    httpd_conf_template: httpd.conf.j2
+    httpd_conf_backup_path: /etc/httpd/conf/httpd.conf.backup
+    httpd_listen_port: 80
+    httpd_ssl_listen_port: 443
+    httpd_required_packages:
+    - httpd
+    - mod_ssl
+    httpd_config_template: httpd.conf.j2
   handlers:
-  - name: Restart httpd
+  - name: restart httpd
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
-    listen: httpd_config_changed
+    listen: httpd configuration changed
   tasks:
-  - name: Ensure httpd package is installed
+  - name: Ensure required httpd packages are installed
     ansible.builtin.yum:
-      name: '{{ httpd_package }}'
+      name: '{{ httpd_required_packages }}'
       state: present
-  - name: Gather current httpd configuration status
+  - name: Verify that the httpd.conf file exists
     ansible.builtin.stat:
       path: '{{ httpd_conf_path }}'
     register: httpd_conf_stat
-  - name: Fail if httpd configuration is missing
-    ansible.builtin.fail:
-      msg: httpd configuration file {{ httpd_conf_path }} does not exist.
-    when: not httpd_conf_stat.stat.exists
-  - name: Backup existing httpd configuration (if not already backed up)
-    ansible.builtin.stat:
-      path: '{{ httpd_conf_backup_path }}'
-    register: httpd_backup_stat
-  - name: Create backup of current httpd configuration
+  - name: Create a backup of the original httpd.conf (if it exists)
     ansible.builtin.copy:
       src: '{{ httpd_conf_path }}'
       dest: '{{ httpd_conf_backup_path }}'
       remote_src: true
-      mode: '0644'
-    when: not httpd_backup_stat.stat.exists
-  - name: Deploy validated httpd configuration
+      backup: false
+    when: httpd_conf_stat.stat.exists
+    notify: httpd configuration changed
+  - name: Deploy a validated httpd configuration (optional – replace with your own
+      template)
     ansible.builtin.template:
-      src: '{{ httpd_conf_template }}'
+      src: '{{ httpd_config_template }}'
       dest: '{{ httpd_conf_path }}'
       owner: root
       group: root
       mode: '0644'
-    notify: httpd_config_changed
-  - name: Verify httpd configuration syntax
+    notify: httpd configuration changed
+    when: httpd_config_template is defined
+  - name: Ensure the configured Listen directive is present and correct (port {{ httpd_listen_port
+      }})
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^\\s*Listen\\s+
+      line: Listen {{ httpd_listen_port }}
+      state: present
+      insertafter: EOF
+    notify: httpd configuration changed
+  - name: Ensure SSL Listen directive is present when required (port {{ httpd_ssl_listen_port
+      }})
+    ansible.builtin.lineinfile:
+      path: '{{ httpd_conf_path }}'
+      regexp: ^\\s*Listen\\s+{{ httpd_ssl_listen_port }}
+      line: Listen {{ httpd_ssl_listen_port }}
+      state: present
+      insertafter: EOF
+    when: '''{{ httpd_ssl_listen_port }}'' in httpd_conf_path'
+    notify: httpd configuration changed
+  - name: Test httpd configuration syntax
     ansible.builtin.command: /usr/sbin/httpd -t
-    register: httpd_syntax_check
+    register: httpd_test
     changed_when: false
-    failed_when: httpd_syntax_check.rc != 0
+    ignore_errors: true
+  - name: Fail if httpd configuration test reports errors
+    ansible.builtin.fail:
+      msg: 'httpd configuration test failed: {{ httpd_test.stderr }}'
+    when: httpd_test.rc != 0
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
