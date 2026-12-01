@@ -1,43 +1,43 @@
-- name: Remediate Apache MPM configuration and ensure service is running
+- name: Remediate Apache MPM configuration on the affected host
   hosts: all
   become: true
   vars:
     httpd_conf_modules_dir: /etc/httpd/conf.modules.d
     desired_mpm: event
-    mpm_files_pattern: mpm_*.conf
+    mpm_modules:
+    - name: prefork
+      file: 00-mpm.conf
+    - name: worker
+      file: 00-mpm.conf
+    - name: event
+      file: 00-mpm.conf
   tasks:
-  - name: Locate all MPM configuration files
-    ansible.builtin.find:
-      paths: '{{ httpd_conf_modules_dir }}'
-      patterns: '{{ mpm_files_pattern }}'
-      file_type: file
-    register: mpm_conf_files
-  - name: Comment out LoadModule lines for non‑desired MPMs
+  - name: Ensure non‑desired MPM modules are disabled
     ansible.builtin.replace:
-      path: '{{ item.path }}'
-      regexp: ^(\\s*)LoadModule\\s+mpm_(?!{{ desired_mpm }})(\\w+)_module\\s+.*$
-      replace: '# \\1LoadModule mpm_\\2_module {{ item.path | basename }}'
-    loop: '{{ mpm_conf_files.files }}'
-    when: item.path is defined
+      path: '{{ httpd_conf_modules_dir }}/{{ item.file }}'
+      regexp: ^(\s*)LoadModule\s+mpm_{{ item.name }}_module
+      replace: '#\1LoadModule mpm_{{ item.name }}_module'
+    loop: '{{ mpm_modules }}'
+    when: item.name != desired_mpm
     notify: Restart httpd
-  - name: Ensure the desired MPM LoadModule line is uncommented
+  - name: Ensure the desired MPM module is enabled
     ansible.builtin.replace:
-      path: '{{ item.path }}'
-      regexp: ^#\\s*(LoadModule\\s+mpm_{{ desired_mpm }}_module\\s+.*)$
-      replace: \\1
-    loop: '{{ mpm_conf_files.files }}'
-    when: item.path is defined
+      path: '{{ httpd_conf_modules_dir }}/{{ item.file }}'
+      regexp: ^#\s*(LoadModule\s+mpm_{{ item.name }}_module)
+      replace: \1
+    loop: '{{ mpm_modules }}'
+    when: item.name == desired_mpm
     notify: Restart httpd
   - name: Verify Apache configuration syntax
     ansible.builtin.command: /usr/sbin/httpd -t
-    register: httpd_test
+    register: httpd_syntax
     changed_when: false
-    failed_when: httpd_test.rc != 0
+    failed_when: httpd_syntax.rc != 0
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
-      state: started
       enabled: true
+      state: started
   handlers:
   - name: Restart httpd
     ansible.builtin.service:
