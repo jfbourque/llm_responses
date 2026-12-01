@@ -1,39 +1,57 @@
-- name: Remediate httpd.service failure on the affected host
+- name: Remediate httpd.service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    httpd_package: httpd
     httpd_service_name: httpd
-    httpd_conf_path: /etc/httpd/conf/httpd.conf
-    httpd_conf_template: httpd.conf.j2
-    httpd_user: apache
-    httpd_group: apache
-    httpd_bin_path: /usr/sbin/httpd
-  tasks:
-  - name: Ensure the httpd package is installed
-    ansible.builtin.yum:
-      name: '{{ httpd_package }}'
-      state: present
-  - name: Deploy a known‑good Apache configuration
-    ansible.builtin.template:
-      src: '{{ httpd_conf_template }}'
-      dest: '{{ httpd_conf_path }}'
-      owner: '{{ httpd_user }}'
-      group: '{{ httpd_group }}'
-      mode: '0644'
-    notify: Restart httpd
-  - name: Verify Apache configuration syntax
-    ansible.builtin.command: '{{ httpd_bin_path }} -t'
-    register: httpd_configtest
-    changed_when: false
-    failed_when: httpd_configtest.rc != 0
-  - name: Ensure httpd service is enabled and running
-    ansible.builtin.service:
-      name: '{{ httpd_service_name }}'
-      enabled: true
-      state: started
+    httpd_package_name: httpd
+    httpd_config_path: /etc/httpd/conf/httpd.conf
+    httpd_ports:
+    - 80
+    - 443
   handlers:
-  - name: Restart httpd
+  - name: restart httpd
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
+      enabled: true
+  tasks:
+  - name: Ensure httpd package is installed
+    ansible.builtin.yum:
+      name: '{{ httpd_package_name }}'
+      state: present
+  - name: Verify that httpd configuration syntax is OK
+    ansible.builtin.command: '/usr/sbin/httpd -t -f "{{ httpd_config_path }}"
+
+      '
+    register: httpd_config_test
+    changed_when: false
+    failed_when: httpd_config_test.rc != 0
+    tags: verify
+  - name: Ensure no other service is listening on required ports
+    ansible.builtin.shell: 'ss -tulpn | awk ''NR>1 {print $5}'' | cut -d: -f2 | sort
+      -u
+
+      '
+    register: listening_ports
+    changed_when: false
+  - name: Fail if a required port is already in use by another service
+    ansible.builtin.fail:
+      msg: Port {{ item }} is already in use by another service. Resolve the conflict
+        before restarting httpd.
+    loop: '{{ httpd_ports }}'
+    when: item | string in listening_ports.stdout_lines
+    tags: conflict
+  - name: Ensure httpd service is enabled and started
+    ansible.builtin.service:
+      name: '{{ httpd_service_name }}'
+      state: started
+      enabled: true
+  - name: Verify httpd service is active
+    ansible.builtin.service_facts: null
+  - name: Assert that httpd is running
+    ansible.builtin.assert:
+      that:
+      - '''{{ httpd_service_name }}'' in services'
+      - services[httpd_service_name].state == 'running'
+      fail_msg: httpd service is not running after remediation.
+      success_msg: httpd service is running and enabled.
