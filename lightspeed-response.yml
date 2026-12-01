@@ -1,24 +1,40 @@
-- name: Remediate Apache MPM configuration and ensure httpd service is running
+- name: Remediate Apache MPM configuration on web.sandbox5146.opentlc.com
   hosts: all
   become: true
   vars:
-    mpm_modules_file: /etc/httpd/conf.modules.d/00-mpm.conf
-    desired_mpm: event
-    mpm_list:
+    apache_mpm: event
+    apache_mpm_load_line: LoadModule {{ apache_mpm }}_module modules/mod_{{ apache_mpm
+      }}.so
+    apache_conf_dir: /etc/httpd/conf.modules.d
+    apache_mpm_modules:
     - prefork
     - worker
     - event
   tasks:
-  - name: Ensure only the desired MPM is enabled
-    ansible.builtin.lineinfile:
-      path: '{{ mpm_modules_file }}'
-      regexp: ^#?\s*LoadModule mpm_{{ item }}_module\s+modules/mod_mpm_{{ item }}\.so
-      line: "{{ (item == desired_mpm) |\n   ternary('LoadModule mpm_' + item + '_module
-        modules/mod_mpm_' + item + '.so',\n           '# LoadModule mpm_' + item +
-        '_module modules/mod_mpm_' + item + '.so') }}"
-      state: present
-    loop: '{{ mpm_list }}'
+  - name: Find Apache module configuration files
+    ansible.builtin.find:
+      paths: '{{ apache_conf_dir }}'
+      patterns: '*.conf'
+      recurse: false
+    register: apache_conf_files
+  - name: Comment out any uncommented MPM LoadModule lines
+    ansible.builtin.replace:
+      path: '{{ item.path }}'
+      regexp: ^(?!\s*#)\s*LoadModule ({{ apache_mpm_modules | join("|") }})_module\s+.*$
+      replace: '# \g<0>'
+    loop: '{{ apache_conf_files.files }}'
     notify: Restart httpd
+    when: apache_conf_files.matched > 0
+  - name: Ensure the desired MPM LoadModule line is present and active
+    ansible.builtin.lineinfile:
+      path: '{{ item.path }}'
+      regexp: ^LoadModule {{ apache_mpm }}_module\s+.*$
+      line: '{{ apache_mpm_load_line }}'
+      state: present
+      insertafter: EOF
+    loop: '{{ apache_conf_files.files }}'
+    notify: Restart httpd
+    when: apache_conf_files.matched > 0
   - name: Ensure httpd service is enabled and started
     ansible.builtin.service:
       name: httpd
