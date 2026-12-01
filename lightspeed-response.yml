@@ -1,56 +1,34 @@
-- name: Remediate Apache httpd service on problematic host
+- name: Remediate Apache httpd service failure on web.sandbox5146.opentlc.com
   hosts: all
   become: true
-  gather_facts: true
   vars:
     httpd_service_name: httpd
-    httpd_package_name: httpd
-    httpd_config_path: /etc/httpd/conf/httpd.conf
-    httpd_config_content: "ServerRoot \"/etc/httpd\"\nListen 80\nLoadModule mpm_event_module
-      modules/mod_mpm_event.so\n# Minimal configuration – extend as required\nUser
-      apache\nGroup apache\nServerAdmin root@localhost\nDocumentRoot \"/var/www/html\"\n<Directory
-      \"/var/www\">\n    AllowOverride None\n    Require all granted\n</Directory>\n"
-    httpd_ports:
-    - 80
-    - 443
+    httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_conf_template: null
+    httpd_configtest_cmd: apachectl configtest
   tasks:
-  - name: Ensure httpd package is installed
-    ansible.builtin.yum:
-      name: '{{ httpd_package_name }}'
-      state: present
-  - name: Deploy a sane httpd configuration
-    ansible.builtin.copy:
-      dest: '{{ httpd_config_path }}'
-      content: '{{ httpd_config_content }}'
+  - name: Validate Apache configuration syntax
+    ansible.builtin.command: '{{ httpd_configtest_cmd }}'
+    register: httpd_configtest
+    changed_when: false
+    failed_when: httpd_configtest.rc != 0
+    notify: Restart httpd service
+  - name: Deploy custom Apache configuration if a template is provided
+    ansible.builtin.template:
+      src: '{{ httpd_conf_template }}'
+      dest: '{{ httpd_conf_path }}'
       owner: root
       group: root
       mode: '0644'
-    notify: Restart httpd
-  - name: Verify Apache configuration syntax
-    ansible.builtin.command: /usr/sbin/httpd -t
-    register: configtest
-    changed_when: false
-    failed_when: configtest.rc != 0
-  - name: Ensure required ports are not bound by other services
-    ansible.builtin.shell: 'ss -ltn | awk ''{print $4}'' | grep -E ''^::?{{ item }}$''
-      || true
-
-      '
-    loop: '{{ httpd_ports }}'
-    register: port_check
-    changed_when: false
-  - name: Fail if any required port is already in use
-    ansible.builtin.fail:
-      msg: Port {{ item.item }} is already bound by another service.
-    loop: '{{ port_check.results }}'
-    when: item.stdout != ""
-  - name: Ensure httpd service is enabled and started
+    when: httpd_conf_template is not none
+    notify: Restart httpd service
+  - name: Ensure the httpd service is enabled and running
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: started
       enabled: true
   handlers:
-  - name: Restart httpd
+  - name: Restart httpd service
     ansible.builtin.service:
       name: '{{ httpd_service_name }}'
       state: restarted
