@@ -1,18 +1,23 @@
-- name: Remediate Apache httpd service on the affected host
+- name: Remediate Apache httpd service failure
   hosts: all
   become: true
   vars:
-    httpd_pkg: httpd
+    httpd_package: httpd
     httpd_service: httpd
     httpd_conf_path: /etc/httpd/conf/httpd.conf
+    httpd_port: 80
     httpd_conf_template: httpd.conf.j2
   tasks:
-  - name: Ensure the httpd package is installed
+  - name: Ensure httpd package is installed
     ansible.builtin.yum:
-      name: '{{ httpd_pkg }}'
+      name: '{{ httpd_package }}'
       state: present
-    notify: Restart httpd
-  - name: Deploy a validated httpd configuration
+  - name: Ensure Apache configuration file exists
+    ansible.builtin.file:
+      path: '{{ httpd_conf_path }}'
+      state: file
+      mode: '0644'
+  - name: Deploy Apache configuration from template
     ansible.builtin.template:
       src: '{{ httpd_conf_template }}'
       dest: '{{ httpd_conf_path }}'
@@ -20,12 +25,26 @@
       group: root
       mode: '0644'
     notify: Restart httpd
-  - name: Verify Apache configuration syntax
-    ansible.builtin.command: /usr/sbin/apachectl configtest
-    register: apache_configtest
+  - name: Verify that port {{ httpd_port }} is not bound by another service
+    ansible.builtin.shell: 'ss -tlnp | grep ":{{ httpd_port }} " || true
+
+      '
+    register: port_check
     changed_when: false
-    failed_when: apache_configtest.rc != 0
-  - name: Ensure httpd service is enabled and running
+    failed_when:
+    - port_check.stdout != ""
+    - '''{{ httpd_service }}'' not in port_check.stdout'
+  - name: Reset failed state for {{ httpd_service }} service
+    ansible.builtin.command: systemctl reset-failed {{ httpd_service }}.service
+    args:
+      warn: false
+    changed_when: false
+  - name: Validate Apache configuration syntax
+    ansible.builtin.command: '{{ httpd_service }} -t'
+    register: httpd_test
+    changed_when: false
+    failed_when: httpd_test.rc != 0
+  - name: Ensure {{ httpd_service }} service is enabled and started
     ansible.builtin.service:
       name: '{{ httpd_service }}'
       enabled: true
